@@ -1,0 +1,9 @@
+.DS_Store
+jd
+resume
+.env
+/__pycache__
+/voice/__pycache__
+/agent/save
+/.idea
+/voice/voice_model/__pycache__
