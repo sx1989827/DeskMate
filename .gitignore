@@ -7,3 +7,4 @@ resume
 /agent/save
 /.idea
 /voice/voice_model/__pycache__
+/voice/data.json

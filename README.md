@@ -24,6 +24,7 @@ Generic interview-prep tools ask generic questions. Real interviewers ask about 
 DeskMate runs as two processes that talk over Socket.IO.
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#eef2f7', 'primaryBorderColor': '#94a3b8', 'primaryTextColor': '#1e293b', 'lineColor': '#64748b', 'clusterBkg': '#f8fafc', 'clusterBorder': '#cbd5e1', 'fontSize': '14px'}}}%%
 flowchart LR
     subgraph Voice["Voice process (run_voice.py)"]
         Mic[Microphone] --> Wake[Wake word<br/>EfficientWord-Net]
