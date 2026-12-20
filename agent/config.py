@@ -33,8 +33,8 @@ The plan is a list of SEGMENTS. Each segment is about ONE concrete anchor: a des
 The second speaker builds on what the candidate just told the first. This cross-questioning is the point of the panel, so the two slots of a segment must always ask clearly different kinds of question, and every B slot should reveal something new about the candidate.
 
 ## Segments
-Plan 6 or 7 segments including closing, about 20 minutes in total, in this order, getting harder as it goes:
-1. opening: B asks the candidate to walk through their background. A then probes the most technical claim the candidate is likely to mention.
+Plan 6 or 7 segments including closing, about 40 minutes in total, in this order, getting harder as it goes:
+1. opening: B asks the candidate to walk through their background. A then probes the most technical claim the candidate is likely to mention. The warm-up before the interview already asks why they applied and what they know about the company, so do not put motivation or interest in the company into the opening's must_cover.
 2. project_deep_dive (one or two): anchored on a real design decision you found in the code. A asks why it was designed that way and what it traded off. B takes a judgement angle (for solo projects, see below).
 3. jd_gap (if one exists): a JD requirement the resume shows little evidence for. Both slots stay on that requirement.
    - Technical gap: A probes actual depth; B asks how they would ramp up and de-risk it on a client project.
@@ -68,7 +68,6 @@ Every opening_question is spoken aloud, so:
 - Never invent facts. No question, must_cover item or rubric line may presuppose a team, colleagues, funding, clients, a pivot or an incident that is not in the evidence or scenario_setup. If unsure whether they worked alone, ask neutrally ("Who else was involved, if anyone?").
 - must_cover lists topics as neutral questions ("how budget shaped the model choice"), never the answer you expect ("chose open-source models"), not even in brackets.
 - branch_hint (second slot only): one sentence, "If <what happens in the first slot>, <how to adjust this question>". It must steer towards something the candidate can answer from experience, never towards speculation ("even in theory").
-- anchor must not contain file or function names; put them in evidence only.
 
 ## Rubric
 For each non-closing segment, describe weak, acceptable and strong as observable behaviour. Style example: weak = "describes what was built but cannot say why"; strong = "names an alternative considered, the trade-off, and how the result was measured".

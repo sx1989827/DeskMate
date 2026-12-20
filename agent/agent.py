@@ -6,6 +6,8 @@ from typing import TypedDict
 
 import socketio
 import uvicorn
+import json_repair
+from json_repair import repair_json
 from mcp import ClientSession,StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp_types import ListToolsResult, Tool, TextContent
@@ -126,8 +128,9 @@ async def agent_loop(session:ClientSession,llm:AsyncOpenAI,task:str):
                 })
     if answer:
         answer=answer[answer.find("{"):answer.rfind("}")+1]
+        answer=repair_json(answer)
         print(answer)
-        audit.plan=answer
+        audit.plan= answer
         await sio.emit("plan",answer)
     else:
         print("Maximum number of attempts exceeded")
