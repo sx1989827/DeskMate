@@ -38,13 +38,8 @@ class GeminiVoiceModel(VoiceModel):
                 automatic_activity_detection=types.AutomaticActivityDetection(
                     start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
                 )
-            ), context_window_compression=types.ContextWindowCompressionConfig(
-                trigger_tokens=12000,
-                sliding_window=types.SlidingWindow(target_tokens=4000),
             ), input_audio_transcription=types.AudioTranscriptionConfig(),
                                                output_audio_transcription=types.AudioTranscriptionConfig(),
-                                               history_config=types.HistoryConfig(
-                                                   initial_history_in_client_content=True),
                                                system_instruction=self._prompt, tools=[
                 types.Tool(function_declarations=[
                     types.FunctionDeclaration(

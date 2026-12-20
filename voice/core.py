@@ -12,7 +12,7 @@ from agent.config import B_NAME, A_NAME
 from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
     WARMUP_READY_NOTICE, SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
-    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE
+    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE, BRANCH_HINT_TEMPLATE
 import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
@@ -69,11 +69,11 @@ class Core:
         else:
             slot = slots[self._plan_slot_index]
             speaker = slot["speaker"]
-            another_speaker = "A" if speaker == "A" else "B"
-            if speaker == "A":
+            another_speaker = "B" if speaker == "A" else "A"
+            if self._plan_slot_index==0:
                 scenario_setup = segment["scenario_setup"]
                 scenario_line = SCENARIO_LINE_TEMPLATE.format(scenario_setup=scenario_setup)
-                position_rule = FIRST_SPEAKER_RULE.format(scenario_line=scenario_setup,
+                position_rule = FIRST_SPEAKER_RULE.format(scenario_line=scenario_line if scenario_setup else "",
                                                           opening_question=slot["opening_question"])
                 speaker_name = SPEAKER_A
                 name=A_NAME
@@ -85,9 +85,9 @@ class Core:
             prompt = SLOT_PROMPT_TEMPLATE.format(persona=PERSONAS[speaker], other_name=NAMES[another_speaker],
                                                  other_role=ROLES[another_speaker], anchor=segment["anchor"],
                                                  goal=segment["goal"], angle=slot["angle"],
-                                                 must_cover="\n".join(slot["must_cover"]),
+                                                 must_cover="\n".join([f"- {item}" for item in slot["must_cover"]]),
                                                  max_followups=slot["max_followups"], position_rule=position_rule,
-                                                 branch_hint=slot.get("branch_hint", ""))
+                                                 branch_hint=BRANCH_HINT_TEMPLATE.format(branch_hint=slot.get("branch_hint", "")))
             if self._plan_slot_index==0:
                 self._plan_slot_index=1
             else:
