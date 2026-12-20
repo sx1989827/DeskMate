@@ -15,8 +15,9 @@ class VoiceModelItem:
     output_text:str|None
     functions:Optional[list[VoiceModelItemFunction]]=None
 class VoiceModel(ABC):
-    def __init__(self,prompt:str):
-        self.prompt=prompt
+    def __init__(self,prompt:str,speaker:str):
+        self._prompt=prompt
+        self._speaker=speaker
     @abstractmethod
     async def start(self):
         pass
@@ -31,7 +32,7 @@ class VoiceModel(ABC):
         pass
 
     @abstractmethod
-    async def seed(self, content:str):
+    async def seed(self, content:str,immediate:bool=False):
         pass
 
     @abstractmethod
@@ -41,8 +42,14 @@ class VoiceModel(ABC):
     async def stop_back(self):
         pass
     @abstractmethod
-    async def seed_back(self, content: str):
+    async def seed_back(self, content: str,immediate:bool=False):
         pass
     @abstractmethod
     async def switch(self):
+        pass
+    @abstractmethod
+    def update_config(self, prompt: str, speaker: str,meta:Any=None):
+        pass
+    @abstractmethod
+    def get_metadata(self)->Any:
         pass

@@ -11,8 +11,8 @@ from mcp.client.stdio import stdio_client
 from mcp_types import ListToolsResult, Tool, TextContent
 from openai import AsyncOpenAI
 
-from agent.config import PROMPT, ALLOWED_TOOLS, MAX_TOOL_OUTPUT, SYSTEM_PROMPT, MAX_STEPS, MODEL, API_KEY, BASE_URL, \
-    PATH, EVALUATE_PROMPT, EVALUATION_USER_PROMPT
+from agent.config import ALLOWED_TOOLS, MAX_TOOL_OUTPUT, SYSTEM_PROMPT, MAX_STEPS, MODEL, API_KEY, BASE_URL, \
+    PATH, EVALUATE_PROMPT, EVALUATION_USER_PROMPT, USER_PROMPT_TEMPLATE, PANEL_SUMMARY
 
 
 @dataclass
@@ -29,8 +29,8 @@ class AgentAudit:
 save_id = datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
 resume_content=Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
 jd_content=Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
-system_prompt=SYSTEM_PROMPT.format(resume=resume_content,jd=jd_content)
-user_prompt=PROMPT
+system_prompt=SYSTEM_PROMPT.format(resume=resume_content,jd=jd_content,panel=PANEL_SUMMARY)
+user_prompt=USER_PROMPT_TEMPLATE
 sio=socketio.AsyncServer(async_mode="asgi")
 app=socketio.ASGIApp(sio)
 session:ClientSession
@@ -51,7 +51,7 @@ async def end_interview(sid:str):
     print("end_interview")
     messages: list[dict] = [
         {"role": "system", "content": EVALUATE_PROMPT},
-        {"role": "user", "content": EVALUATION_USER_PROMPT.format(json.dumps(asdict(audit)))}
+        {"role": "user", "content": EVALUATION_USER_PROMPT.format(data=json.dumps(asdict(audit)))}
     ]
     resp = await llm.chat.completions.create(model=MODEL, messages=messages)
     result=resp.choices[0].message.content

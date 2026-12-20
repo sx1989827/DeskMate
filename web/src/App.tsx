@@ -1,0 +1,117 @@
+import './App.css'
+import {Button} from "./components/ui/button.tsx";
+import {io} from 'socket.io-client';
+import {MicCapture} from './interview/capture';
+import {PcmPlayer} from './interview/player';
+import {useEffect, useRef, useState} from "react";
+
+type Phase = 'idle' | 'preparing' | 'interviewing' | 'evaluating' | 'done';
+const socket = io('http://127.0.0.1:5002',{transports: ['websocket'], autoConnect: false});
+const mic = new MicCapture();
+const player = new PcmPlayer(24000, 0.05);
+let phase: Phase = 'idle' as Phase;
+let micOpen = true;
+const ECHO_TAIL_MS = 200;
+mic.onFrame = (pcm) => {
+    if ((phase !== 'interviewing' && phase!=="preparing") || !micOpen || !socket.connected) return;
+    socket.emit('audio_in', pcm); // Python 端收到的是 bytes
+};
+let reopenTimer: ReturnType<typeof setTimeout> | undefined;
+
+function closeMic() {
+    clearTimeout(reopenTimer); // 等待开麦期间又来了新音频：取消开麦
+    micOpen = false;
+}
+
+function App() {
+    const logEl = useRef<HTMLDivElement>(null)
+    const evalEl = useRef<HTMLPreElement>(null)
+    const statusEl = useRef<HTMLSpanElement>(null)
+    const [btnValue, setBtnValue] = useState("Start interview")
+    async function shutdown() {
+        await mic.stop(); // 释放麦克风；下一场面试需要重新"检查麦克风"
+        await player.close();
+        if (phase === 'done') setPhase('done', statusEl.current!.textContent ?? 'Done'); // 刷新按钮状态
+    }
+    function setPhase(p: Phase, text?: string) {
+        phase = p;
+        statusEl.current!.textContent = text ?? p;
+        const between = p === 'idle' || p === 'done';
+        setBtnValue(between ? 'Start interview' : 'End interview');
+    }
+
+    function appendLog(who: 'You' | 'Interviewer', text: string) {
+        if (!text.trim()) return;
+        const line = document.createElement('div');
+        line.className = who === 'You' ? 'you' : 'them';
+        line.textContent = `${who}: ${text}`;
+        logEl.current!.appendChild(line);
+        logEl.current!.scrollTop = logEl.current!.scrollHeight;
+    }
+
+    async function startInterview() {
+        player.init();
+        try {
+            await mic.start();
+        } catch (err) {
+            statusEl.current!.textContent = `Microphone error: ${(err as Error).message}`;
+            await player.close();
+            return;
+        }
+        logEl.current!.textContent = '';
+        evalEl.current!.textContent = '';
+        socket.connect();
+        socket.emit('start_interview'); // 连接建立前 emit 的消息会被缓存，连上后再发出
+        player.beep();
+        setPhase('preparing', 'Preparing your interview…');
+    }
+
+    useEffect(() => {
+        socket.on('audio_out', (msg: { utt: string; data: ArrayBuffer }) => {
+            closeMic();
+            player.enqueue(msg.utt, msg.data);
+        });
+        socket.on('utterance_end', async ({utt}: { utt: string }) => {
+            await player.whenDrained();
+            socket.emit('playback_done', {utt});
+            clearTimeout(reopenTimer);
+            reopenTimer = setTimeout(() => (micOpen = true), ECHO_TAIL_MS);
+        });
+
+        socket.on('flush', ({utt}: { utt?: string }) => {
+            player.flush(utt);
+            clearTimeout(reopenTimer);
+            micOpen = true;
+        });
+
+        socket.on('plan_ready', () => setPhase('interviewing', 'Interviewing'));
+
+        socket.on('transcript', (t: { input: string; output: string }) => {
+            appendLog('You', t.input);
+            appendLog('Interviewer', t.output);
+        });
+
+        socket.on('session_closed', () => setPhase('evaluating', 'Evaluating…'));
+
+        socket.on('evaluation', (e: { text: string }) => {
+            evalEl.current!.textContent = e.text;
+            setPhase('done', 'Done');
+            void shutdown();
+        });
+
+        socket.on('disconnect', () => {
+            if (phase !== 'done') setPhase('idle', 'Disconnected');
+        });
+
+    }, [])
+    return (
+        <>
+            <Button onClick={startInterview}>Start interview</Button>
+            <span ref={statusEl}></span>
+            <div ref={logEl}></div>
+            <pre ref={evalEl}></pre>
+        </>
+    )
+}
+
+export default App

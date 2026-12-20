@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import TypedDict
 from ollama import AsyncClient
 
-from voice.config import TURNS
+TURNS=10
 
 
 class MemoryDataRecent(TypedDict):

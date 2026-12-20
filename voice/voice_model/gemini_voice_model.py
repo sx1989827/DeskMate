@@ -1,30 +1,38 @@
+import logging
 from collections.abc import Callable, AsyncIterator
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import cast, Any
 
 from google.genai.live import AsyncSession
 
 from voice.util import util, EventType
-from voice.config import TURNS
+from voice.config import END_INTERVIEW_DESCRIPTION, SLOT_DONE_DESCRIPTION, SLOT_DONE_PARAMS, \
+    WARMUP_DONE_DESCRIPTION
 from voice.voice_model.model import VoiceModel, VoiceModelItem, VoiceModelItemFunction
 from google import genai
 from google.genai import types
 class GeminiVoiceModel(VoiceModel):
-    def __init__(self,prompt:str,speaker:str,model:str):
-        super().__init__(prompt)
-        self.speaker = speaker
-        self.model = model
-        self.client = genai.Client()
+    def __init__(self,prompt:str,speaker:str,model:str,meta:Any=None):
+        super().__init__(prompt,speaker)
+        self._model=model
+        self._config=None
+        self.client = genai.Client(http_options=types.HttpOptions(api_version="v1beta"))
         self._context=None
         self._session:AsyncSession|None=None
-        self._turn=0
         self._context_back=None
         self._session_back: AsyncSession | None = None
+        self._meta=meta
+        self._back_meta=None
+        self.update_config(prompt,speaker)
+    def update_config(self,prompt:str,speaker:str,meta:Any=None):
+        self._speaker = speaker
+        self._prompt = prompt
+        self._back_meta = meta
         self._config = types.LiveConnectConfig(response_modalities=[types.Modality.AUDIO],
                                                speech_config=types.SpeechConfig(
                                                    voice_config=types.VoiceConfig(
                                                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                                                           voice_name=self.speaker)
+                                                           voice_name=self._speaker)
                                                    )
                                                ), realtime_input_config=types.RealtimeInputConfig(
                 automatic_activity_detection=types.AutomaticActivityDetection(
@@ -37,29 +45,42 @@ class GeminiVoiceModel(VoiceModel):
                                                output_audio_transcription=types.AudioTranscriptionConfig(),
                                                history_config=types.HistoryConfig(
                                                    initial_history_in_client_content=True),
-                                               system_instruction=self.prompt,tools=[
+                                               system_instruction=self._prompt, tools=[
                 types.Tool(function_declarations=[
                     types.FunctionDeclaration(
                         name="end_interview",
-                        description="Call this ONLY after you have said goodbye to the candidate "
-                   "at the very end of the interview, or when the candidate clearly "
-                   "asks to stop the interview.",
+                        description=END_INTERVIEW_DESCRIPTION,
                         parameters=types.Schema(
                             type=types.Type.OBJECT,
                             properties={
                                 "reason": types.Schema(
                                     type=types.Type.STRING,
-                                    enum=["completed", "candidate_requested"],
+                                    enum=["candidate_requested"],
                                 ),
                             },
                             required=["reason"],
                         ),
+                    ),
+                    types.FunctionDeclaration(
+                        name="slot_done",
+                        description=SLOT_DONE_DESCRIPTION,
+                        parameters=types.Schema(
+                            type=types.Type.OBJECT,
+                            properties={
+                                k: types.Schema(type=types.Type.STRING, description=v)
+                                for k, v in SLOT_DONE_PARAMS.items()
+                            },
+                            required=["covered", "note"],
+                        ),
+                    ),
+                    types.FunctionDeclaration(
+                        name="warmup_done",
+                        description=WARMUP_DONE_DESCRIPTION
                     )
                 ])
             ])
     async def start(self):
-        self._turn = 0
-        self._context =self.client.aio.live.connect(model=self.model, config=self._config)
+        self._context =self.client.aio.live.connect(model=self._model, config=self._config)
         self._session=await self._context.__aenter__()
         print("start voice")
     async def stop(self,all_connection=False):
@@ -78,8 +99,6 @@ class GeminiVoiceModel(VoiceModel):
                 await self._session.send_realtime_input(text=data)
     async def recv(self,callback:Callable[[VoiceModelItem],None]):
         if self._session is not None:
-            self._turn+=1
-            i=0
             async for r in self._session.receive():
                 if r.server_content and r.server_content.model_turn and r.server_content.model_turn.parts:
                     for p in r.server_content.model_turn.parts:
@@ -89,22 +108,16 @@ class GeminiVoiceModel(VoiceModel):
                     callback(VoiceModelItem(data=None, input_text=r.server_content.input_transcription.text,
                                             output_text=None))
                 if r.server_content and r.server_content.output_transcription:
-                    i += 1
                     callback(VoiceModelItem(data=None, input_text=None,
                                             output_text=r.server_content.output_transcription.text))
-                    print("turn:",self._turn,"i:",i)
-                    if self._turn==TURNS and i==1:
-                        util.event_bus.sync_q.put(EventType.TURN_REACH)
-                    if self._turn==TURNS-1 and i==1:
-                        util.event_bus.sync_q.put(EventType.TURN_WILL_REACH)
                 if r.tool_call and r.tool_call.function_calls:
                     print("tool_call:",r.tool_call.function_calls)
                     callback(VoiceModelItem(data=None, input_text=None,output_text=None,functions=[VoiceModelItemFunction(id=item.id,name=item.name,args=item.args) for item in r.tool_call.function_calls]))
-    async def seed(self,content:str):
+    async def seed(self,content:str,immediate:bool=False):
         if self._session:
-            await self._session.send_client_content(turn_complete=False,turns=[types.Content(role="user",parts=[types.Part(text=content)])])
+            await self._session.send_client_content(turn_complete=immediate,turns=[types.Content(role="user",parts=[types.Part(text=content)])])
     async def start_back(self):
-        self._context_back = self.client.aio.live.connect(model=self.model, config=self._config)
+        self._context_back = self.client.aio.live.connect(model=self._model, config=self._config)
         self._session_back = await self._context_back.__aenter__()
         print("start back voice")
     async def stop_back(self):
@@ -113,9 +126,9 @@ class GeminiVoiceModel(VoiceModel):
         self._context_back=None
         self._session_back=None
         print("stop back voice")
-    async def seed_back(self,content:str):
+    async def seed_back(self,content:str,immediate:bool=False):
         if self._session_back:
-            await self._session_back.send_client_content(turn_complete=False,turns=[types.Content(role="user",parts=[types.Part(text=content)])])
+            await self._session_back.send_client_content(turn_complete=immediate,turns=[types.Content(role="user",parts=[types.Part(text=content)])])
             print("seed back voice")
     async def switch(self):
         if self._session_back:
@@ -125,6 +138,10 @@ class GeminiVoiceModel(VoiceModel):
             self._context = self._context_back
             self._session_back = None
             self._context_back = None
-            self._turn = 0
+            self._meta=self._back_meta
+            self._back_meta = None
             if old_ctx is not None:
                 await old_ctx.__aexit__(None, None, None)
+
+    def get_metadata(self) -> Any:
+        return self._meta

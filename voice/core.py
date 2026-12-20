@@ -1,3 +1,4 @@
+import json
 import queue
 import asyncio
 import threading
@@ -5,102 +6,136 @@ import time
 from pathlib import Path
 
 import numpy as np, sounddevice as sd
-from voice.config import MODEL, SPEAKER, PREBUFFER, OUT_RATE, OUT_BLOCK, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
-    SILENCE_CLOSE, PROMPT, PREPARE_PROMPT_TEMPLATE, PLAN_PROMPT_TEMPLATE
+import uvicorn
+
+from agent.config import B_NAME, A_NAME
+from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
+    WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
+    WARMUP_READY_NOTICE, SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
+    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE
 import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
-from voice.util import util, EventType
+from voice.util import util, EventType, Plan, Segment
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
 from voice.voice_model.model import VoiceModel, VoiceModelItem
 from voice.wakeup import Wakeup
-
-
+from audiotsm import wsola
+from audiotsm.io.array import ArrayReader, ArrayWriter
+NOISE_LEVEL = 150
 class Core:
     def __init__(self):
-        self._in_q = janus.Queue(maxsize=100)
-        self._client:VoiceModel = GeminiVoiceModel(PROMPT,SPEAKER,MODEL)
-        self._out_q = queue.Queue()
-        self._leftover = b''
-        self._started = False
-        self._speaking = False
+        self._in_q = janus.Queue()
+        resume_content = Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
+        jd_content = Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
+        self._client:VoiceModel = GeminiVoiceModel(WARMUP_PROMPT_TEMPLATE.format(resume=resume_content,jd=jd_content),SPEAKER_B,MODEL,{"name":B_NAME})
+        self._out_q = janus.Queue()
         self._last_activity = time.time()
-        self._wakeup=Wakeup()
-        self._active=True
-        self._event_thread = threading.Thread(target=self._event_handler,daemon=True)
+        self._active=False
         self._stop_event = asyncio.Event()
         self._vad=Vad()
         self._input_text_list=[]
         self._output_text_list=[]
-        self._memory=Memory()
         self._need_switch=False
-        self._update_memory_in_turns=False
-        self._save_memory_task=None
         self._sio=socketio.AsyncClient()
         self._sio.on("plan",self._socket_plan)
         self._seed_content=""
-    async def _socket_plan(self,data:str):
-        self._seed_content=PLAN_PROMPT_TEMPLATE.format(plan=data)
-        self._memory.write_facts(self._seed_content)
-        await self._client.seed(self._seed_content)
-    def _event_handler(self):
-        while True:
-            try:
-                event=util.event_bus.sync_q.get(timeout=0.2)
-            except janus.SyncQueueEmpty:
-                continue
-            if event==EventType.WAKE_UP:
-                self._run_loop.call_soon_threadsafe(self.start_conversation)
-            elif event==EventType.TURN_REACH:
-                self._run_loop.call_soon_threadsafe(lambda :asyncio.create_task(self._handle_back_connection()))
-            elif event==EventType.TURN_WILL_REACH:
-                self._run_loop.call_soon_threadsafe(lambda :asyncio.create_task(self._client.start_back()))
-    async def _handle_back_connection(self):
-        inputs = self._input_text_list.copy()
-        outputs = self._output_text_list.copy()
-        async def _():
-            await self._client.seed_back(
-                self._memory.build(input_list=inputs, output_list=outputs))
-            self._need_switch=True
-        await asyncio.gather(_(), self._save_memory(False))
-        self._update_memory_in_turns = True
-    def _on_input(self,indata, frames, time_info, status):
-        if not self._active:
-            self._wakeup.put_data(bytes(indata))
-            return
-        if self._speaking:
-            return
-        b=bytes(indata)
-        self._vad.put_data(b)
-        try:
-            self._in_q.sync_q.put_nowait(b)
-        except janus.SyncQueueFull:
-            pass
-
-    def _on_output(self,outdata, frames, time_info, status):
-        if status:
-            print(status)
-        need = len(outdata)
-        if not self._started:
-            if self._out_q.qsize() < PREBUFFER:
-                outdata[:] = bytes(need)
-                return
-            self._started = True
-        buf = self._leftover
-        while len(buf) < need:
-            try:
-                buf += self._out_q.get_nowait()
-            except queue.Empty:
-                break
-        if len(buf) >= need:
-            outdata[:] = buf[:need]
-            self._leftover = buf[need:]
+        self._noise = (np.random.default_rng().standard_normal(OUT_RATE * 10) * NOISE_LEVEL).astype(np.float32)
+        self._noise_pos = 0
+        self._sio_server = socketio.AsyncServer(async_mode="asgi",cors_allowed_origins="*")
+        self._io_server = socketio.ASGIApp(self._sio_server)
+        self._sio_server.on("start_interview",self._on_start_interview)
+        self._sio_server.on("audio_in", self._on_audio_in)
+        self._sio_server.on("playback_done", self._on_playback_done)
+        self._sid=""
+        self._utt = 0
+        self._played = {}
+        self._plan_segment_list:list[Segment] = []
+        self._plan_segment_index=0
+        self._plan_slot_index=0
+        self._current_speaker_name=""
+    def _calculate_slot_prompt(self)->tuple[str,str,str,bool]:
+        if self._plan_segment_index==len(self._plan_segment_list):
+            return "","","",True
+        segment=self._plan_segment_list[self._plan_segment_index]
+        slots=segment["slots"]
+        if segment["type"]=="closing":
+            prompt=CLOSING_PROMPT_TEMPLATE
+            speaker_name = SPEAKER_B
+            self._plan_slot_index = 0
+            self._plan_segment_index +=1
+            name=B_NAME
         else:
-            outdata[:len(buf)] = buf
-            outdata[len(buf):] = bytes(need - len(buf))
-            self._leftover = b''
+            slot = slots[self._plan_slot_index]
+            speaker = slot["speaker"]
+            another_speaker = "A" if speaker == "A" else "B"
+            if speaker == "A":
+                scenario_setup = segment["scenario_setup"]
+                scenario_line = SCENARIO_LINE_TEMPLATE.format(scenario_setup=scenario_setup)
+                position_rule = FIRST_SPEAKER_RULE.format(scenario_line=scenario_setup,
+                                                          opening_question=slot["opening_question"])
+                speaker_name = SPEAKER_A
+                name=A_NAME
+            else:
+                position_rule = SECOND_SPEAKER_RULE.format(other_name=NAMES[another_speaker],
+                                                           opening_question=slot["opening_question"])
+                speaker_name = SPEAKER_B
+                name=B_NAME
+            prompt = SLOT_PROMPT_TEMPLATE.format(persona=PERSONAS[speaker], other_name=NAMES[another_speaker],
+                                                 other_role=ROLES[another_speaker], anchor=segment["anchor"],
+                                                 goal=segment["goal"], angle=slot["angle"],
+                                                 must_cover="\n".join(slot["must_cover"]),
+                                                 max_followups=slot["max_followups"], position_rule=position_rule,
+                                                 branch_hint=slot.get("branch_hint", ""))
+            if self._plan_slot_index==0:
+                self._plan_slot_index=1
+            else:
+                self._plan_slot_index = 0
+                self._plan_segment_index += 1
+        return prompt,speaker_name,name,False
+    async def _on_playback_done(self, sid, data):
+        ev = self._played.pop(data["utt"], None)
+        if ev:
+            ev.set()
 
+    async def _wait_played(self, utt, timeout=30):
+        ev = self._played.get(utt)
+        if ev:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout)
+            except asyncio.TimeoutError:
+                self._played.pop(utt, None)
+
+    async def _web_sender(self):
+        while True:
+            event, payload = await self._out_q.async_q.get()
+            if self._sid:
+                await self._sio_server.emit(event, payload, to=self._sid)
+    async def _on_audio_in(self, sid, data: bytes):
+        if not self._active:
+            return
+        self._vad.put_data(data)
+        try:
+            self._in_q.async_q.put_nowait(data)
+        except asyncio.QueueFull:
+            pass
+    async def _on_start_interview(self, sid, data=None):
+        if self._active:
+            return
+        self._sid = sid
+        self._seed_content = WARMUP_START_CUE
+        await self._sio.emit("prepare_plan")
+        self.start_conversation()
+    async def _socket_plan(self,data:str):
+        self._seed_content=WARMUP_READY_NOTICE
+        await self._client.seed(self._seed_content)
+        self._out_q.async_q.put_nowait(("plan_ready", {}))
+        plan:Plan=json.loads(data)
+        self._plan_segment_list=plan["segments"]
+        prompt,speaker,name,_=self._calculate_slot_prompt()
+        self._client.update_config(prompt,speaker,{"name":name})
+        await self._client.start_back()
     async def _send_loop(self):
         while True:
             chunk = await self._in_q.async_q.get()
@@ -109,9 +144,9 @@ class Core:
             except Exception as e:
                 pass
     async def _end_interview(self,reason):
-        while not self._out_q.empty() or self._leftover:
-            await asyncio.sleep(0.05)
-        await asyncio.sleep(0.2)
+        utt = self._utt
+        self._out_q.async_q.put_nowait(("utterance_end", {"utt": utt}))
+        await self._wait_played(utt)
         self.stop_conversation()
         await self._sio.emit("end_interview")
     def _recv(self,item:VoiceModelItem):
@@ -120,20 +155,39 @@ class Core:
         if item.output_text:
             self._out_text+=item.output_text
         if item.data:
-            self._out_q.put_nowait(item.data)
-            self._speaking = True
+            self._out_q.async_q.put_nowait(("audio_out", {"utt": self._utt, "data": item.data}))
         if item.functions:
             for f in item.functions:
                 if f.name=="end_interview":
-                    asyncio.create_task(self._end_interview(f.args["reason"]))
+                    reason = (f.args or {}).get("reason", "")
+                    asyncio.create_task(self._end_interview(reason))
+                elif f.name=="slot_done":
+                    reason = (f.args or {}).get("reason", "")
+                    asyncio.create_task(self._slot_done())
+                elif f.name=="warmup_done":
+                    asyncio.create_task(self._warmup_done())
         self._update_last_activity()
+    async def _warmup_done(self):
+        self._need_switch=True
+    async def _slot_done(self):
+        prompt, speaker,name,_is_end = self._calculate_slot_prompt()
+        if not _is_end:
+            self._client.update_config(prompt, speaker,{"name":name})
+            await self._client.start_back()
+            self._need_switch = True
+        else:
+            await self._end_interview("")
     def _update_last_activity(self):
         self._last_activity = time.time()
     async def _receive_loop(self):
         while True:
+            self._utt += 1
+            utt = self._utt
+            self._played[utt] = asyncio.Event()
             self._input_text=""
             self._out_text=""
             error=False
+            name=self._client.get_metadata()["name"]
             try:
                 await self._client.recv(self._recv)
             except Exception as e:
@@ -142,27 +196,35 @@ class Core:
                 await asyncio.sleep(0.1)
                 continue
             if not error:
-                self._input_text_list.append(self._input_text)
-                self._output_text_list.append(self._out_text)
-                await self._sio.emit("transcript",{"input":self._input_text,"output":self._out_text})
-            while not self._out_q.empty() or self._leftover:
-                await asyncio.sleep(0.05)
-            await asyncio.sleep(0.2)
-            self._started = False
-            self._speaking = False
+                in_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker="candidate",text=self._input_text) if self._input_text else ""
+                out_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker=name,text=self._out_text) if self._out_text else ""
+                self._input_text_list.append(in_txt)
+                self._output_text_list.append(out_txt)
+                await self._sio.emit("transcript",{"input":in_txt,"output":out_txt})
+                self._out_q.async_q.put_nowait(("transcript", {"input": in_txt, "output": out_txt}))
+            self._out_q.async_q.put_nowait(("utterance_end", {"utt": utt}))
+            await self._wait_played(utt)
             if self._need_switch:
                 self._need_switch = False
+                prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(summary="",recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
+                await self._client.seed_back(prompt,True)
                 await self._client.switch()
     async def _runloop(self):
-        resume_content=Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
-        jd_content=Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
-        self._seed_content=PREPARE_PROMPT_TEMPLATE.format(resume=resume_content,jd=jd_content)
-        self._memory.clear()
-        self._memory.write_facts(self._seed_content)
         await self._sio.connect("http://127.0.0.1:5001")
-        await self._sio.emit("prepare_plan")
         self._run_loop=asyncio.get_running_loop()
         self._stop_conversation_event = asyncio.Event()
+        config = uvicorn.Config(self._io_server, host="0.0.0.0",port=5002)
+        serve_task = asyncio.create_task(uvicorn.Server(config).serve())
+        conv_task = asyncio.create_task(self._conversation_loop())
+        send_task = asyncio.create_task(self._web_sender())
+        done, pending = await asyncio.wait({serve_task, conv_task,send_task},
+                                           return_when=asyncio.FIRST_COMPLETED)
+        self._stop_event.set()
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        await self._sio.disconnect()
+    async def _conversation_loop(self):
         while not self._stop_event.is_set():
             if not self._active:
                 await asyncio.sleep(0.05)
@@ -170,14 +232,11 @@ class Core:
             await self._client.start()
             try:
                 print("connected")
-                self._memory.load()
-                await self._client.seed(self._memory.build())
-                await self._client.send_input("You were just summoned. Acknowledge briefly.",input_type="text")
+                await self._client.seed(self._seed_content,True)
                 tasks=[
                     asyncio.create_task(self._send_loop()),
                     asyncio.create_task(self._receive_loop()),
                     asyncio.create_task(self._stop_conversation_event.wait()),
-                    asyncio.create_task(self._idle_watcher()),
                     asyncio.create_task(self._vad.handle(self._update_last_activity))
                 ]
                 done,pending=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
@@ -191,52 +250,17 @@ class Core:
         if self._run_loop and self._stop_conversation_event:
             self._active = True
             self._stop_conversation_event.clear()
-            self._wakeup.stop()
             self._vad.reset()
             self._update_last_activity()
-            self._beep()
-    def _beep(self, freq=880, dur=0.12, vol=0.15):
-        t = np.arange(int(dur * OUT_RATE)) / OUT_RATE
-        wave = np.sin(2 * np.pi * freq * t)
-        fade = int(0.01 * OUT_RATE)
-        wave[:fade] *= np.linspace(0, 1, fade)
-        wave[-fade:] *= np.linspace(1, 0, fade)
-        data = (wave * vol * 32767).astype(np.int16).tobytes()
-        for i in range(0, len(data), OUT_BLOCK * 2):
-            self._out_q.put_nowait(data[i:i + OUT_BLOCK * 2])
-    async def _save_memory(self,turns_over:bool):
-        self._save_memory_task_1=asyncio.create_task(self._memory.save(self._input_text_list.copy(), self._output_text_list.copy(),self._update_memory_in_turns))
-        if turns_over:
-            self._input_text_list = []
-            self._output_text_list = []
-            self._update_memory_in_turns = False
+            self._in_q.async_q.empty()
     def start(self):
-        self._event_thread.start()
-        with sd.RawOutputStream(samplerate=OUT_RATE, blocksize=OUT_BLOCK,
-                                dtype='int16', channels=1, callback=self._on_output), \
-                sd.RawInputStream(samplerate=IN_RATE, blocksize=IN_BLOCK,
-                                  dtype='int16', channels=1, callback=self._on_input):
-            asyncio.run(self._runloop())
+        asyncio.run(self._runloop())
     def stop(self):
         if self._stop_event:
             self.stop_conversation()
             self._stop_event.set()
-            self._wakeup.stop()
     def stop_conversation(self):
         if self._run_loop and self._stop_conversation_event:
             self._active = False
             self._run_loop.call_soon_threadsafe(self._stop_conversation_event.set)
-            self._wakeup.start()
-            self._save_memory_task=asyncio.create_task(self._save_memory(True))
-            while not self._out_q.empty():
-                self._out_q.get_nowait()
-            self._leftover = b''
-            self._started = False
-    async def _idle_watcher(self):
-        while True:
-            await asyncio.sleep(1)
-            temp=(time.time() - self._last_activity)
-            if  temp> SILENCE_CLOSE:
-                print("closing session")
-                self.stop_conversation()
-                return
+            self._out_q.async_q.put_nowait(("session_closed", {}))
