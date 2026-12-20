@@ -125,6 +125,7 @@ async def agent_loop(session:ClientSession,llm:AsyncOpenAI,task:str):
                     "content": result["content"],
                 })
     if answer:
+        answer=answer[answer.find("{"):answer.rfind("}")+1]
         print(answer)
         audit.plan=answer
         await sio.emit("plan",answer)

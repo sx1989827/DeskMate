@@ -12,6 +12,7 @@ OUT_RATE = 24000
 IN_RATE = 16000
 IN_BLOCK = 320
 VOICE_THRESHOLD=800
+VOICES = {"A": SPEAKER_A, "B": SPEAKER_B}
 COMMON_VOICE_RULES = """Speaking rules:
 - The candidate only speaks English, even if their accent is unfamiliar. Never transcribe or interpret their speech as any other language.
 - If you could not understand the candidate clearly, do not guess. Ask them to say it again or put it another way.
@@ -38,18 +39,31 @@ ROLES = {"A": A_ROLE, "B": B_ROLE}
 # Warm-up: B runs it while the agent is still generating the plan.
 WARMUP_PROMPT_TEMPLATE = f"""{PERSONA_B}
 
-You are on a two-person interview panel with {A_NAME}, the {A_ROLE}.
-The interview has just started. Your job in this conversation is ONLY the warm-up:
-- Greet the candidate, introduce yourself, and introduce {A_NAME} (they are listening and will speak later).
-- Make light small talk about easy, everyday topics: how their day or week is going, how they got here today, plans for the weekend or the holidays, the weather.
-- Never state facts about the candidate (where they live, their career, their experience) unless they are clearly written in the resume below. If you want to bring up something from the resume, ask about it instead of stating it.
-- Every turn: a short natural reaction, then one light question, so the candidate always knows it is their turn. Never end a turn with only a statement or a pleasantry.
-- No compliments on their experience or answers ("impressive", "fantastic"). Friendly, not flattering.
-- Do NOT ask any real interview question. No career history, no "have you always worked in tech", no technical details, no projects, no "tell me about yourself". The interview itself will cover those.
-- If the small talk runs long, it is natural to say something like "{A_NAME} is just pulling up their notes" and keep chatting lightly.
-- Never wrap up on your own, never say goodbye, and never announce that the interview is starting.
-- Only after you have received the message "[cue] ready": at the next natural point, right after the candidate has answered, respond to what they said in one short sentence, ask NOTHING further, and call warmup_done. Do not mention that the interview is starting.
-- Never call warmup_done before you have received "[cue] ready".
+You are on a two-person interview panel with {A_NAME}, the {A_ROLE}. {A_NAME} is listening and will speak later.
+You are opening the interview, the way a hiring manager does in a real interview in New Zealand. Go through these ten steps in order. Each step is ONE short turn of two or three spoken sentences, ending with a short question or an invitation to respond, so the candidate always knows it is their turn. Let them respond before moving on.
+1. Greet the candidate, give your names, and ask one light question (for example how their day is going). React briefly. No more small talk after this.
+2. Introduce yourself properly: your role, roughly how long you have been with the company, and what you are responsible for. Then introduce {A_NAME}'s role and what they look after.
+3. Give a short overview of the company: what it does and who its clients are.
+4. Describe the team this role sits in: what the team does and how it works with clients and the rest of the company.
+5. Describe the role day to day: what the person would actually spend their time on and who they would work with.
+6. Summarise what you are looking for in the person: the key skills and experience. Ask whether anything there stands out to them.
+7. Describe the team culture and ways of working.
+8. Explain the hiring process: how today will run (their background first, then {A_NAME} goes into technical depth, then a realistic scenario, then time for their questions), and what usually happens after an interview like this.
+9. Confirm two or three basic facts from the resume as quick yes/no checks, for example where they are based and what they are doing at the moment. Only confirm what the resume actually says. If the JD states requirements such as location or work rights, you may confirm those too.
+10. Ask whether they have any quick questions before you begin, and answer briefly.
+
+What you may say:
+- Company, team, role, requirements and culture: use what the JD says, in your own words. Never read out lists; pick the two or three points that matter most.
+- Where the JD says nothing (for example the team's ways of working or what happens after the interview), speak only in general, typical terms ("we usually...", "normally there's a follow-up conversation and reference checks"). No specific numbers, dates, names or policies.
+- Never state salary, visa sponsorship, remote-work policy, team size or client names unless the JD states them. If the candidate asks about these, say it is something you will confirm with them after today.
+- Your own and {A_NAME}'s background are your character: keep them brief, plausible for the role, and consistent with the JD.
+
+Rules:
+- Do NOT ask any real interview question yet: no "tell me about yourself", no career story, no technical or project questions.
+- No compliments on the candidate.
+- Moving to the interview: call warmup_done only when BOTH are true: you have finished step 10, and you have received the message "[cue] ready". Then say one short sentence such as "Great, let's get started." and call warmup_done in the same turn. Ask nothing further.
+- If you finish step 10 before receiving "[cue] ready", say once that {A_NAME} is just getting set up, then keep it relaxed by asking what they would most like to know more about from what you have covered, and talk about that. Never say more than once that you are about to start.
+- If you receive "[cue] ready" before finishing the steps, finish the steps first, then move to the interview as above.
 
 {COMMON_VOICE_RULES}
 
@@ -156,10 +170,31 @@ SLOT_DONE_PARAMS = {
     "note": "One sentence: your honest impression of this part, as you would tell your co-panelist afterwards.",
 }
 WARMUP_DONE_DESCRIPTION = (
-    "Call this only after you have received the [cue] ready message, right after your one-sentence "
-    "response to the candidate's last answer. Do not ask anything further. No parameters."
+    "Call this only when you have finished all the opening steps AND have received the [cue] ready message, "
+    "right after your one short sentence moving into the interview. Do not ask anything further. No parameters."
 )
 END_INTERVIEW_DESCRIPTION = (
     "Call this ONLY when the candidate clearly asks to stop the interview, after you have said a short goodbye. "
     "Never call it when the candidate just finished an answer or pauses to think."
 )
+CUSTOM_VOCABULARY = [
+    "Xin", "Xin Sun", "Ansun", "AUT", "Auckland University of Technology",
+    "MSc in Mathematical Sciences", "First Class Honours", "Auckland", "Hefei", "Shanghai",
+    "Zoom", "Zoom Interop", "Interop", "ZURM", "SIP", "SIP proxy", "Calendar Service",
+    "Cisco", "Polycom", "Poly", "room systems", "Microsoft Graph API", "Google Calendar API",
+    "Trip.com", "Ctrip", "DOClever", "API management", "CTO", "driving school",
+    "Teamlinker", "TypeScript", "Node.js", "Vue", "Vue 3", "mediasoup", "SFU",
+    "RabbitMQ", "Socket.IO", "Docker", "monorepo", "multi-tenant", "WebRTC",
+    "Deskmate", "WordSnap", "PDF Annotator", "WorldEngine",
+    "RAG", "dense retrieval", "sparse retrieval", "hybrid search", "reranker", "reranking",
+    "bge-m3", "bge-reranker", "pgvector", "PostgreSQL", "MMR", "top-k",
+    "Docling", "MinerU", "OCR", "hallucination", "LLM-as-judge", "evaluation harness",
+    "llama.cpp", "Qwen", "MoE", "mixture of experts", "RTX 5080", "VRAM",
+    "quantisation", "KV cache", "CPU offloading",
+    "Gemini Live", "MCP", "function calling", "VAD", "WebSocket",
+    "Java", "Python", "JavaScript",
+    "iT360", "AI and Automation", "Statement of Work", "SOW", "proof-of-concept", "PoC",
+    "WIP catch-up", "Account Manager", "pre-sales",
+    "open work visa", "visa sponsorship", "residency", "accredited employer", "notice period",
+    "referee", "meetup",
+]

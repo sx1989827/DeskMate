@@ -68,6 +68,7 @@ Every opening_question is spoken aloud, so:
 - Never invent facts. No question, must_cover item or rubric line may presuppose a team, colleagues, funding, clients, a pivot or an incident that is not in the evidence or scenario_setup. If unsure whether they worked alone, ask neutrally ("Who else was involved, if anyone?").
 - must_cover lists topics as neutral questions ("how budget shaped the model choice"), never the answer you expect ("chose open-source models"), not even in brackets.
 - branch_hint (second slot only): one sentence, "If <what happens in the first slot>, <how to adjust this question>". It must steer towards something the candidate can answer from experience, never towards speculation ("even in theory").
+- anchor must not contain file or function names; put them in evidence only.
 
 ## Rubric
 For each non-closing segment, describe weak, acceptable and strong as observable behaviour. Style example: weak = "describes what was built but cannot say why"; strong = "names an alternative considered, the trade-off, and how the result was measured".

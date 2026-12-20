@@ -5,9 +5,9 @@ from typing import cast, Any
 
 from google.genai.live import AsyncSession
 
-from voice.util import util, EventType
+
 from voice.config import END_INTERVIEW_DESCRIPTION, SLOT_DONE_DESCRIPTION, SLOT_DONE_PARAMS, \
-    WARMUP_DONE_DESCRIPTION
+    WARMUP_DONE_DESCRIPTION, CUSTOM_VOCABULARY
 from voice.voice_model.model import VoiceModel, VoiceModelItem, VoiceModelItemFunction
 from google import genai
 from google.genai import types
@@ -38,7 +38,7 @@ class GeminiVoiceModel(VoiceModel):
                 automatic_activity_detection=types.AutomaticActivityDetection(
                     start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
                 )
-            ), input_audio_transcription=types.AudioTranscriptionConfig(),
+            ), input_audio_transcription=types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY),
                                                output_audio_transcription=types.AudioTranscriptionConfig(),
                                                system_instruction=self._prompt, tools=[
                 types.Tool(function_declarations=[
@@ -112,6 +112,8 @@ class GeminiVoiceModel(VoiceModel):
         if self._session:
             await self._session.send_client_content(turn_complete=immediate,turns=[types.Content(role="user",parts=[types.Part(text=content)])])
     async def start_back(self):
+        if self._context_back:
+            return
         self._context_back = self.client.aio.live.connect(model=self._model, config=self._config)
         self._session_back = await self._context_back.__aenter__()
         print("start back voice")

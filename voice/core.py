@@ -12,7 +12,7 @@ from agent.config import B_NAME, A_NAME
 from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
     WARMUP_READY_NOTICE, SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
-    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE, BRANCH_HINT_TEMPLATE
+    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE, BRANCH_HINT_TEMPLATE, VOICES
 import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
@@ -65,23 +65,21 @@ class Core:
             speaker_name = SPEAKER_B
             self._plan_slot_index = 0
             self._plan_segment_index +=1
-            name=B_NAME
+            voice_name=B_NAME
         else:
             slot = slots[self._plan_slot_index]
             speaker = slot["speaker"]
+            speaker_name = NAMES[speaker]
             another_speaker = "B" if speaker == "A" else "A"
+            voice_name = VOICES[speaker]
             if self._plan_slot_index==0:
                 scenario_setup = segment["scenario_setup"]
                 scenario_line = SCENARIO_LINE_TEMPLATE.format(scenario_setup=scenario_setup)
                 position_rule = FIRST_SPEAKER_RULE.format(scenario_line=scenario_line if scenario_setup else "",
                                                           opening_question=slot["opening_question"])
-                speaker_name = SPEAKER_A
-                name=A_NAME
             else:
                 position_rule = SECOND_SPEAKER_RULE.format(other_name=NAMES[another_speaker],
                                                            opening_question=slot["opening_question"])
-                speaker_name = SPEAKER_B
-                name=B_NAME
             prompt = SLOT_PROMPT_TEMPLATE.format(persona=PERSONAS[speaker], other_name=NAMES[another_speaker],
                                                  other_role=ROLES[another_speaker], anchor=segment["anchor"],
                                                  goal=segment["goal"], angle=slot["angle"],
@@ -93,7 +91,7 @@ class Core:
             else:
                 self._plan_slot_index = 0
                 self._plan_segment_index += 1
-        return prompt,speaker_name,name,False
+        return prompt,speaker_name,voice_name,False
     async def _on_playback_done(self, sid, data):
         ev = self._played.pop(data["utt"], None)
         if ev:
@@ -128,14 +126,14 @@ class Core:
         await self._sio.emit("prepare_plan")
         self.start_conversation()
     async def _socket_plan(self,data:str):
-        self._seed_content=WARMUP_READY_NOTICE
-        await self._client.seed(self._seed_content)
-        self._out_q.async_q.put_nowait(("plan_ready", {}))
         plan:Plan=json.loads(data)
         self._plan_segment_list=plan["segments"]
         prompt,speaker,name,_=self._calculate_slot_prompt()
         self._client.update_config(prompt,speaker,{"name":name})
         await self._client.start_back()
+        self._seed_content = WARMUP_READY_NOTICE
+        await self._client.seed(self._seed_content)
+        self._out_q.async_q.put_nowait(("plan_ready", {}))
     async def _send_loop(self):
         while True:
             chunk = await self._in_q.async_q.get()
