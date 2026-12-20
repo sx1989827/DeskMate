@@ -62,16 +62,16 @@ class Core:
         slots=segment["slots"]
         if segment["type"]=="closing":
             prompt=CLOSING_PROMPT_TEMPLATE
-            speaker_name = SPEAKER_B
+            voice_name = SPEAKER_B
             self._plan_slot_index = 0
             self._plan_segment_index +=1
-            voice_name=B_NAME
+            speaker_name=B_NAME
         else:
             slot = slots[self._plan_slot_index]
             speaker = slot["speaker"]
-            speaker_name = NAMES[speaker]
-            another_speaker = "B" if speaker == "A" else "A"
             voice_name = VOICES[speaker]
+            another_speaker = "B" if speaker == "A" else "A"
+            speaker_name = NAMES[speaker]
             if self._plan_slot_index==0:
                 scenario_setup = segment["scenario_setup"]
                 scenario_line = SCENARIO_LINE_TEMPLATE.format(scenario_setup=scenario_setup)
@@ -91,7 +91,7 @@ class Core:
             else:
                 self._plan_slot_index = 0
                 self._plan_segment_index += 1
-        return prompt,speaker_name,voice_name,False
+        return prompt,voice_name,speaker_name,False
     async def _on_playback_done(self, sid, data):
         ev = self._played.pop(data["utt"], None)
         if ev:
@@ -160,7 +160,6 @@ class Core:
                     reason = (f.args or {}).get("reason", "")
                     asyncio.create_task(self._end_interview(reason))
                 elif f.name=="slot_done":
-                    reason = (f.args or {}).get("reason", "")
                     asyncio.create_task(self._slot_done())
                 elif f.name=="warmup_done":
                     asyncio.create_task(self._warmup_done())
@@ -203,10 +202,10 @@ class Core:
             self._out_q.async_q.put_nowait(("utterance_end", {"utt": utt}))
             await self._wait_played(utt)
             if self._need_switch:
-                self._need_switch = False
                 prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(summary="",recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
                 await self._client.seed_back(prompt,True)
                 await self._client.switch()
+                self._need_switch = False
     async def _runloop(self):
         await self._sio.connect("http://127.0.0.1:5001")
         self._run_loop=asyncio.get_running_loop()
