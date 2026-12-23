@@ -8,11 +8,12 @@ from google.genai.live import AsyncSession
 
 from voice.config import END_INTERVIEW_DESCRIPTION, SLOT_DONE_DESCRIPTION, SLOT_DONE_PARAMS, \
     WARMUP_DONE_DESCRIPTION, CUSTOM_VOCABULARY
+from voice.util import CallTool
 from voice.voice_model.model import VoiceModel, VoiceModelItem, VoiceModelItemFunction
 from google import genai
 from google.genai import types
 class GeminiVoiceModel(VoiceModel):
-    def __init__(self,prompt:str,speaker:str,model:str,meta:Any=None):
+    def __init__(self,prompt:str,speaker:str,model:str,meta:Any=None,tools:list[CallTool]|None=None):
         super().__init__(prompt,speaker)
         self._model=model
         self._config=None
@@ -23,11 +24,36 @@ class GeminiVoiceModel(VoiceModel):
         self._session_back: AsyncSession | None = None
         self._meta=meta
         self._back_meta=None
-        self.update_config(prompt,speaker)
-    def update_config(self,prompt:str,speaker:str,meta:Any=None):
+        self.update_config(prompt,speaker,None,tools)
+    def update_config(self,prompt:str,speaker:str,meta:Any=None,tools:list[CallTool]|None=None):
         self._speaker = speaker
         self._prompt = prompt
         self._back_meta = meta
+        funcs: list[types.FunctionDeclaration]=[]
+        if tools:
+            for tool in tools:
+                parameter_dict:dict[str,Any]={
+                    "name": tool["name"],
+                    "description" : tool["description"],
+                }
+                if "parameters" in tool:
+                    parameter_dict["parameters"] = types.Schema(
+                        type=types.Type.OBJECT,
+                        properties={
+                            key: types.Schema(
+                                type=types.Type.STRING,
+                                enum=value,
+                            ) if isinstance(value,list) else types.Schema(
+                                type=types.Type.STRING,
+                                description=value,
+                            )
+                            for key, value in tool["parameters"]["properties"].items()
+                        },
+                        required=tool["parameters"]["required"],
+                    )
+                funcs.append(types.FunctionDeclaration(
+                    **parameter_dict
+                ))
         self._config = types.LiveConnectConfig(response_modalities=[types.Modality.AUDIO],
                                                speech_config=types.SpeechConfig(
                                                    voice_config=types.VoiceConfig(
@@ -37,6 +63,8 @@ class GeminiVoiceModel(VoiceModel):
                                                ), realtime_input_config=types.RealtimeInputConfig(
                 automatic_activity_detection=types.AutomaticActivityDetection(
                     start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
+                    end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+                    silence_duration_ms=1300,
                 )
             ), input_audio_transcription=types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY),
                                                output_audio_transcription=types.AudioTranscriptionConfig(),

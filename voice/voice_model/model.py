@@ -3,6 +3,9 @@ from dataclasses import dataclass
 from typing import Any, Optional
 from collections.abc import Callable
 
+from voice.util import CallTool
+
+
 @dataclass
 class VoiceModelItemFunction:
     id:str
@@ -48,7 +51,7 @@ class VoiceModel(ABC):
     async def switch(self):
         pass
     @abstractmethod
-    def update_config(self, prompt: str, speaker: str,meta:Any=None):
+    def update_config(self, prompt: str, speaker: str,meta:Any=None,tools:list[CallTool]|None=None):
         pass
     @abstractmethod
     def get_metadata(self)->Any:

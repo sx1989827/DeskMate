@@ -12,11 +12,12 @@ from agent.config import B_NAME, A_NAME
 from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
     WARMUP_READY_NOTICE, SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
-    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE, BRANCH_HINT_TEMPLATE, VOICES
+    SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE, BRANCH_HINT_TEMPLATE, VOICES, \
+    END_INTERVIEW_DESCRIPTION, WARMUP_DONE_DESCRIPTION, SLOT_DONE_DESCRIPTION, SLOT_DONE_PARAMS
 import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
-from voice.util import util, EventType, Plan, Segment
+from voice.util import util, EventType, Plan, Segment, CallTool, CallToolParameters
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
 from voice.voice_model.model import VoiceModel, VoiceModelItem
@@ -29,7 +30,22 @@ class Core:
         self._in_q = janus.Queue()
         resume_content = Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
         jd_content = Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
-        self._client:VoiceModel = GeminiVoiceModel(WARMUP_PROMPT_TEMPLATE.format(resume=resume_content,jd=jd_content),SPEAKER_B,MODEL,{"name":B_NAME})
+        self._client:VoiceModel = GeminiVoiceModel(WARMUP_PROMPT_TEMPLATE.format(resume=resume_content,jd=jd_content),SPEAKER_B,MODEL,{"name":B_NAME},[
+            CallTool(
+                name="end_interview",
+                description=END_INTERVIEW_DESCRIPTION,
+                parameters=CallToolParameters(
+                    properties={
+                        "reason": ["candidate_requested"]
+                    },
+                    required=["reason"]
+                )
+            ),
+            CallTool(
+                name="warmup_done",
+                description=WARMUP_DONE_DESCRIPTION,
+            )
+        ])
         self._out_q = janus.Queue()
         self._last_activity = time.time()
         self._active=False
@@ -111,7 +127,7 @@ class Core:
             if self._sid:
                 await self._sio_server.emit(event, payload, to=self._sid)
     async def _on_audio_in(self, sid, data: bytes):
-        if not self._active:
+        if not self._active or self._need_switch:
             return
         self._vad.put_data(data)
         try:
@@ -129,7 +145,26 @@ class Core:
         plan:Plan=json.loads(data)
         self._plan_segment_list=plan["segments"]
         prompt,speaker,name,_=self._calculate_slot_prompt()
-        self._client.update_config(prompt,speaker,{"name":name})
+        self._client.update_config(prompt+"\n\n"+SLOT_CUE,speaker,{"name":name},[
+            CallTool(
+                name="end_interview",
+                description=END_INTERVIEW_DESCRIPTION,
+                parameters=CallToolParameters(
+                    properties={
+                        "reason": ["candidate_requested"]
+                    },
+                    required=["reason"]
+                )
+            ),
+            CallTool(
+                name="slot_done",
+                description=SLOT_DONE_DESCRIPTION,
+                parameters=CallToolParameters(
+                    properties=SLOT_DONE_PARAMS,
+                    required=["covered", "note"]
+                )
+            )
+        ])
         await self._client.start_back()
         self._seed_content = WARMUP_READY_NOTICE
         await self._client.seed(self._seed_content)
@@ -169,7 +204,7 @@ class Core:
     async def _slot_done(self):
         prompt, speaker,name,_is_end = self._calculate_slot_prompt()
         if not _is_end:
-            self._client.update_config(prompt, speaker,{"name":name})
+            self._client.update_config(prompt+"\n\n"+SLOT_CUE, speaker,{"name":name})
             await self._client.start_back()
             self._need_switch = True
         else:

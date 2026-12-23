@@ -37,6 +37,15 @@ class Segment(TypedDict):
 class Plan(TypedDict):
     segments: list[Segment]
 
+class CallToolParameters(TypedDict):
+    properties: dict[str, list[str]|str]
+    required: list[str]
+
+class CallTool(TypedDict):
+    name: str
+    description: str
+    parameters:NotRequired[CallToolParameters]
+
 class EventType(Enum):
     WAKE_UP = auto()
     TURN_REACH = auto()
