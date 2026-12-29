@@ -145,7 +145,7 @@ class Core:
         plan:Plan=json.loads(data)
         self._plan_segment_list=plan["segments"]
         prompt,speaker,name,_=self._calculate_slot_prompt()
-        self._client.update_config(prompt+"\n\n"+SLOT_CUE,speaker,{"name":name},[
+        self._client.update_config(prompt,speaker,{"name":name},[
             CallTool(
                 name="end_interview",
                 description=END_INTERVIEW_DESCRIPTION,
@@ -204,7 +204,26 @@ class Core:
     async def _slot_done(self):
         prompt, speaker,name,_is_end = self._calculate_slot_prompt()
         if not _is_end:
-            self._client.update_config(prompt+"\n\n"+SLOT_CUE, speaker,{"name":name})
+            self._client.update_config(prompt, speaker,{"name":name},[
+            CallTool(
+                name="end_interview",
+                description=END_INTERVIEW_DESCRIPTION,
+                parameters=CallToolParameters(
+                    properties={
+                        "reason": ["candidate_requested"]
+                    },
+                    required=["reason"]
+                )
+            ),
+            CallTool(
+                name="slot_done",
+                description=SLOT_DONE_DESCRIPTION,
+                parameters=CallToolParameters(
+                    properties=SLOT_DONE_PARAMS,
+                    required=["covered", "note"]
+                )
+            )
+        ])
             await self._client.start_back()
             self._need_switch = True
         else:
@@ -238,7 +257,7 @@ class Core:
             await self._wait_played(utt)
             if self._need_switch:
                 prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(summary="",recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
-                await self._client.seed_back(prompt,True)
+                await self._client.seed_back(prompt+"\n\n"+SLOT_CUE,True)
                 await self._client.switch()
                 self._need_switch = False
     async def _runloop(self):

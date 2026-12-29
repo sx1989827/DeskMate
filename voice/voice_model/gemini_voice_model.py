@@ -69,38 +69,7 @@ class GeminiVoiceModel(VoiceModel):
             ), input_audio_transcription=types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY),
                                                output_audio_transcription=types.AudioTranscriptionConfig(),
                                                system_instruction=self._prompt, tools=[
-                types.Tool(function_declarations=[
-                    types.FunctionDeclaration(
-                        name="end_interview",
-                        description=END_INTERVIEW_DESCRIPTION,
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={
-                                "reason": types.Schema(
-                                    type=types.Type.STRING,
-                                    enum=["candidate_requested"],
-                                ),
-                            },
-                            required=["reason"],
-                        ),
-                    ),
-                    types.FunctionDeclaration(
-                        name="slot_done",
-                        description=SLOT_DONE_DESCRIPTION,
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={
-                                k: types.Schema(type=types.Type.STRING, description=v)
-                                for k, v in SLOT_DONE_PARAMS.items()
-                            },
-                            required=["covered", "note"],
-                        ),
-                    ),
-                    types.FunctionDeclaration(
-                        name="warmup_done",
-                        description=WARMUP_DONE_DESCRIPTION
-                    )
-                ])
+                types.Tool(function_declarations=funcs)
             ])
     async def start(self):
         self._context =self.client.aio.live.connect(model=self._model, config=self._config)
