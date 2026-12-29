@@ -11,9 +11,9 @@ import uvicorn
 from agent.config import B_NAME, A_NAME
 from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
-    WARMUP_READY_NOTICE, SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
+     SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
     SECOND_SPEAKER_RULE, TRANSCRIPT_MESSAGE_TEMPLATE, TRANSCRIPT_LINE_TEMPLATE, SLOT_CUE, BRANCH_HINT_TEMPLATE, VOICES, \
-    END_INTERVIEW_DESCRIPTION, WARMUP_DONE_DESCRIPTION, SLOT_DONE_DESCRIPTION, SLOT_DONE_PARAMS
+    END_INTERVIEW_DESCRIPTION, WARMUP_DONE_DESCRIPTION, SLOT_DONE_DESCRIPTION
 import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
@@ -71,6 +71,7 @@ class Core:
         self._plan_segment_index=0
         self._plan_slot_index=0
         self._current_speaker_name=""
+        self._back_ready=asyncio.Event()
     def _calculate_slot_prompt(self)->tuple[str,str,str,bool]:
         if self._plan_segment_index==len(self._plan_segment_list):
             return "","","",True
@@ -159,15 +160,10 @@ class Core:
             CallTool(
                 name="slot_done",
                 description=SLOT_DONE_DESCRIPTION,
-                parameters=CallToolParameters(
-                    properties=SLOT_DONE_PARAMS,
-                    required=["covered", "note"]
-                )
             )
         ])
         await self._client.start_back()
-        self._seed_content = WARMUP_READY_NOTICE
-        await self._client.seed(self._seed_content)
+        self._back_ready.set()
         self._out_q.async_q.put_nowait(("plan_ready", {}))
     async def _send_loop(self):
         while True:
@@ -192,11 +188,14 @@ class Core:
         if item.functions:
             for f in item.functions:
                 if f.name=="end_interview":
+                    print("end_interview")
                     reason = (f.args or {}).get("reason", "")
                     asyncio.create_task(self._end_interview(reason))
                 elif f.name=="slot_done":
+                    print("slot done")
                     asyncio.create_task(self._slot_done())
                 elif f.name=="warmup_done":
+                    print("warmup done")
                     asyncio.create_task(self._warmup_done())
         self._update_last_activity()
     async def _warmup_done(self):
@@ -218,14 +217,12 @@ class Core:
             CallTool(
                 name="slot_done",
                 description=SLOT_DONE_DESCRIPTION,
-                parameters=CallToolParameters(
-                    properties=SLOT_DONE_PARAMS,
-                    required=["covered", "note"]
-                )
             )
         ])
-            await self._client.start_back()
             self._need_switch = True
+            self._back_ready.clear()
+            await self._client.start_back()
+            self._back_ready.set()
         else:
             await self._end_interview("")
     def _update_last_activity(self):
@@ -257,6 +254,7 @@ class Core:
             await self._wait_played(utt)
             if self._need_switch:
                 prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(summary="",recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
+                await self._back_ready.wait()
                 await self._client.seed_back(prompt+"\n\n"+SLOT_CUE,True)
                 await self._client.switch()
                 self._need_switch = False

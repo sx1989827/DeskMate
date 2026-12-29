@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import cast, Any
-
+import time
 from google.genai.live import AsyncSession
 
 
@@ -91,10 +91,23 @@ class GeminiVoiceModel(VoiceModel):
                 await self._session.send_realtime_input(text=data)
     async def recv(self,callback:Callable[[VoiceModelItem],None]):
         if self._session is not None:
+            t_start = None
+            t_last = None
+            total_bytes = 0
+            max_gap = 0.0
+            chunks = 0
             async for r in self._session.receive():
                 if r.server_content and r.server_content.model_turn and r.server_content.model_turn.parts:
                     for p in r.server_content.model_turn.parts:
                         if p.inline_data and p.inline_data.data:
+                            now = time.monotonic()
+                            if t_start is None:
+                                t_start = now
+                            else:
+                                max_gap = max(max_gap, now - t_last)
+                            t_last = now
+                            total_bytes += len(p.inline_data.data)
+                            chunks += 1
                             callback(VoiceModelItem(data=p.inline_data.data,input_text=None,output_text=None))
                 if r.server_content and r.server_content.input_transcription:
                     callback(VoiceModelItem(data=None, input_text=r.server_content.input_transcription.text,
@@ -105,6 +118,11 @@ class GeminiVoiceModel(VoiceModel):
                 if r.tool_call and r.tool_call.function_calls:
                     print("tool_call:",r.tool_call.function_calls)
                     callback(VoiceModelItem(data=None, input_text=None,output_text=None,functions=[VoiceModelItemFunction(id=item.id,name=item.name,args=item.args) for item in r.tool_call.function_calls]))
+            if t_start is not None:
+                audio_sec = total_bytes / 48000
+                wall_sec = t_last - t_start
+                print(f"[audio] chunks={chunks} audio={audio_sec:.2f}s wall={wall_sec:.2f}s "
+                      f"ratio={wall_sec / audio_sec if audio_sec else 0:.2f} max_gap={max_gap * 1000:.0f}ms")
     async def seed(self,content:str,immediate:bool=False):
         if self._session:
             await self._session.send_client_content(turn_complete=immediate,turns=[types.Content(role="user",parts=[types.Part(text=content)])])

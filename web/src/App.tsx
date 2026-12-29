@@ -8,7 +8,7 @@ import {useEffect, useRef, useState} from "react";
 type Phase = 'idle' | 'preparing' | 'interviewing' | 'evaluating' | 'done';
 const socket = io('http://127.0.0.1:5002',{transports: ['websocket'], autoConnect: false});
 const mic = new MicCapture();
-const player = new PcmPlayer(24000, 0.05);
+const player = new PcmPlayer(24000, 0.3);
 let phase: Phase = 'idle' as Phase;
 let micOpen = true;
 const ECHO_TAIL_MS = 200;
