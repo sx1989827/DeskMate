@@ -28,24 +28,6 @@ NOISE_LEVEL = 150
 class Core:
     def __init__(self):
         self._in_q = janus.Queue()
-        resume_content = Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
-        jd_content = Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
-        self._client:VoiceModel = GeminiVoiceModel(WARMUP_PROMPT_TEMPLATE.format(resume=resume_content,jd=jd_content),SPEAKER_B,MODEL,{"name":B_NAME},[
-            CallTool(
-                name="end_interview",
-                description=END_INTERVIEW_DESCRIPTION,
-                parameters=CallToolParameters(
-                    properties={
-                        "reason": ["candidate_requested"]
-                    },
-                    required=["reason"]
-                )
-            ),
-            CallTool(
-                name="warmup_done",
-                description=WARMUP_DONE_DESCRIPTION,
-            )
-        ])
         self._out_q = janus.Queue()
         self._last_activity = time.time()
         self._active=False
@@ -75,6 +57,7 @@ class Core:
         self._plan_slot_index=0
         self._current_speaker_name=""
         self._back_ready=asyncio.Event()
+        self._switching = False
     def _calculate_slot_prompt(self)->tuple[str,str,str,bool]:
         if self._plan_segment_index==len(self._plan_segment_list):
             return "","","",True
@@ -131,7 +114,7 @@ class Core:
             if self._sid:
                 await self._sio_server.emit(event, payload, to=self._sid)
     async def _on_audio_in(self, sid, data: bytes):
-        if not self._active or self._need_switch:
+        if not self._active or self._switching:
             return
         self._vad.put_data(data)
         try:
@@ -268,13 +251,17 @@ class Core:
             self._out_q.async_q.put_nowait(("utterance_end", {"utt": utt}))
             await self._wait_played(utt)
             if self._need_switch:
+                if self._out_text.rstrip().endswith("?"):
+                    continue
+                self._switching = True
                 prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
                 await self._back_ready.wait()
                 await self._client.seed_back(prompt+"\n\n"+SLOT_CUE,True)
                 await self._client.switch()
                 self._need_switch = False
+                self._switching = False
     async def _runloop(self):
-        await self._sio.connect("http://127.0.0.1:5001")
+        await self._sio.connect("http://127.0.0.1:5001",retry=True)
         self._run_loop=asyncio.get_running_loop()
         self._stop_conversation_event = asyncio.Event()
         config = uvicorn.Config(self._io_server, host="0.0.0.0",port=5002)
@@ -288,11 +275,33 @@ class Core:
             t.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
         await self._sio.disconnect()
+    def _init_client(self):
+        resume_content = Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
+        jd_content = Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
+        self._client = GeminiVoiceModel(WARMUP_PROMPT_TEMPLATE.format(resume=resume_content, jd=jd_content), SPEAKER_B,
+                                        MODEL,
+                                        {"name": B_NAME}, [
+                                            CallTool(
+                                                name="end_interview",
+                                                description=END_INTERVIEW_DESCRIPTION,
+                                                parameters=CallToolParameters(
+                                                    properties={
+                                                        "reason": ["candidate_requested"]
+                                                    },
+                                                    required=["reason"]
+                                                )
+                                            ),
+                                            CallTool(
+                                                name="warmup_done",
+                                                description=WARMUP_DONE_DESCRIPTION,
+                                            )
+                                        ])
     async def _conversation_loop(self):
         while not self._stop_event.is_set():
             if not self._active:
                 await asyncio.sleep(0.05)
                 continue
+            self._init_client()
             await self._client.start()
             try:
                 print("connected")
@@ -329,7 +338,6 @@ class Core:
             self._run_loop.call_soon_threadsafe(self._stop_conversation_event.set)
             self._out_q.async_q.put_nowait(("session_closed", {}))
             self._need_switch = False
-            self._sid = ""
             self._utt = 0
             self._played = {}
             self._plan_segment_list = []
@@ -339,9 +347,11 @@ class Core:
             self._back_ready.clear()
             self._input_text_list=[]
             self._output_text_list=[]
+            self._switching = False
             print("conversation stopped")
 
     async def _on_disconnect(self, sid, reason=None):
         if sid != self._sid:
             return
         self.stop_conversation()
+        self._sid=""

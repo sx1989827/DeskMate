@@ -28,7 +28,7 @@ class AgentAudit:
     plan:str=""
     chats:list[AgentAuditChat]=field(default_factory=list)
     eval:str=""
-save_id = datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
+save_id:str
 resume_content=Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
 jd_content=Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
 system_prompt=SYSTEM_PROMPT.format(resume=resume_content,jd=jd_content,panel=PANEL_SUMMARY)
@@ -37,14 +37,15 @@ sio=socketio.AsyncServer(async_mode="asgi")
 app=socketio.ASGIApp(sio)
 session:ClientSession
 llm:AsyncOpenAI
-audit=AgentAudit(resume=resume_content,jd=jd_content)
+audit:AgentAudit
 @sio.event
 async def connect(sid:str,environ,auth):
     print(f"connected to {sid}")
 @sio.on("prepare_plan")
 async def prepare_plan(sid:str):
-    global save_id
+    global save_id,audit
     save_id = datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
+    audit = AgentAudit(resume=resume_content, jd=jd_content)
     asyncio.create_task(agent_loop(session, llm, user_prompt))
 @sio.on("transcript")
 async def transcript(sid:str,data):

@@ -69,6 +69,7 @@ function App() {
         socket.emit('start_interview'); // 连接建立前 emit 的消息会被缓存，连上后再发出
         player.beep();
         setPhase('preparing', 'Preparing your interview…');
+        void player.startAmbience()
     }
 
     useEffect(() => {
@@ -103,7 +104,10 @@ function App() {
             appendLog('Interviewer', t.output);
         });
 
-        socket.on('session_closed', () => setPhase('evaluating', 'Evaluating…'));
+        socket.on('session_closed', () => {
+            setPhase('evaluating', 'Evaluating…')
+            player.stopAmbience()
+        });
 
         socket.on('evaluation', (e: { data: string }) => {
             setEvaluation(e.data);
