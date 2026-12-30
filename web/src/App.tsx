@@ -4,7 +4,10 @@ import {io} from 'socket.io-client';
 import {MicCapture} from './interview/capture';
 import {PcmPlayer} from './interview/player';
 import {useEffect, useRef, useState} from "react";
-
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
 type Phase = 'idle' | 'preparing' | 'interviewing' | 'evaluating' | 'done';
 const socket = io('http://127.0.0.1:5002',{transports: ['websocket'], autoConnect: false});
 const mic = new MicCapture();
@@ -25,11 +28,11 @@ function closeMic() {
 
 function App() {
     const logEl = useRef<HTMLDivElement>(null)
-    const evalEl = useRef<HTMLPreElement>(null)
     const statusEl = useRef<HTMLSpanElement>(null)
     const [sarahWH,setSarahWH] = useState("w-40 h-40")
     const [mikeWH,setMikeWH] = useState("w-40 h-40")
     const [btnValue, setBtnValue] = useState("Start interview")
+    const [evaluation,setEvaluation]=useState("")
     async function shutdown() {
         await mic.stop(); // 释放麦克风；下一场面试需要重新"检查麦克风"
         await player.close();
@@ -61,7 +64,7 @@ function App() {
             return;
         }
         logEl.current!.textContent = '';
-        evalEl.current!.textContent = '';
+        setEvaluation("");
         socket.connect();
         socket.emit('start_interview'); // 连接建立前 emit 的消息会被缓存，连上后再发出
         player.beep();
@@ -102,11 +105,15 @@ function App() {
 
         socket.on('session_closed', () => setPhase('evaluating', 'Evaluating…'));
 
-        socket.on('evaluation', (e: { text: string }) => {
-            evalEl.current!.textContent = e.text;
-            setPhase('done', 'Done');
-            void shutdown();
+        socket.on('evaluation', (e: { data: string }) => {
+            setEvaluation(e.data);
+            setPhase('evaluating', 'Evaluating…');
         });
+
+        socket.on("done",()=>{
+            setPhase('done', "Done");
+            void shutdown();
+        })
 
         socket.on('disconnect', () => {
             if (phase !== 'done') setPhase('idle', 'Disconnected');
@@ -124,8 +131,23 @@ function App() {
                 <span ref={statusEl}></span>
             </div>
             <div className={"flex h-dvh flex-col gap-5 w-1/4 overflow-auto"}>
-                <div ref={logEl}></div>
-                <pre ref={evalEl}></pre>
+                <div ref={logEl} className={"mb-5"}></div>
+                <div className="
+                    prose
+                    prose-sm
+                    prose-neutral
+                    dark:prose-invert
+                    max-w-none
+                    min-w-0
+                    wrap-anywhere
+                ">
+                    <Markdown
+                        remarkPlugins={[remarkGfm]}
+                        rehypePlugins={[rehypeRaw, rehypeSanitize]}
+                    >
+                        {evaluation}
+                    </Markdown>
+                </div>
             </div>
         </div>
 

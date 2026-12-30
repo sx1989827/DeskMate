@@ -43,6 +43,8 @@ async def connect(sid:str,environ,auth):
     print(f"connected to {sid}")
 @sio.on("prepare_plan")
 async def prepare_plan(sid:str):
+    global save_id
+    save_id = datetime.now().strftime("%Y_%m_%d_%H_%M_%S")
     asyncio.create_task(agent_loop(session, llm, user_prompt))
 @sio.on("transcript")
 async def transcript(sid:str,data):
@@ -55,8 +57,17 @@ async def end_interview(sid:str):
         {"role": "system", "content": EVALUATE_PROMPT},
         {"role": "user", "content": EVALUATION_USER_PROMPT.format(data=json.dumps(asdict(audit)))}
     ]
-    resp = await llm.chat.completions.create(model=MODEL, messages=messages)
-    result=resp.choices[0].message.content
+    stream = await llm.chat.completions.create(model=MODEL, messages=messages,stream=True)
+    result=""
+    try:
+        async for chunk in stream:
+            if not chunk.choices or not (d := chunk.choices[0].delta.content):
+                continue
+            result += d
+            await sio.emit("evaluation", result)
+    finally:
+        await stream.close()
+        await sio.emit("done")
     print(result)
     audit.eval=result
     json.dump(asdict(audit), open(Path(f'agent/save/{save_id}.json'), 'w'), ensure_ascii=False, indent=2)

@@ -1,3 +1,4 @@
+
 import logging
 from collections.abc import Callable, AsyncIterator
 from contextlib import asynccontextmanager
@@ -66,10 +67,23 @@ class GeminiVoiceModel(VoiceModel):
                     end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
                     silence_duration_ms=1300,
                 )
-            ), input_audio_transcription=types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY),
+            ), context_window_compression=types.ContextWindowCompressionConfig(
+                trigger_tokens=12000,
+                sliding_window=types.SlidingWindow(target_tokens=4000),
+            ),input_audio_transcription=types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY),
                                                output_audio_transcription=types.AudioTranscriptionConfig(),
-                                               system_instruction=self._prompt, tools=[
+                                               system_instruction=self._prompt,tools=[
                 types.Tool(function_declarations=funcs)
+            ])
+
+    async def ack_tool(self, call_id: str, name: str):
+        if self._session:
+            await self._session.send_tool_response(function_responses=[
+                types.FunctionResponse(
+                    id=call_id, name=name,
+                    response={"result": "ok"},
+                    scheduling=types.FunctionResponseScheduling.SILENT,
+                )
             ])
     async def start(self):
         self._context =self.client.aio.live.connect(model=self._model, config=self._config)

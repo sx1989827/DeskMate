@@ -56,6 +56,8 @@ class Core:
         self._need_switch=False
         self._sio=socketio.AsyncClient()
         self._sio.on("plan",self._socket_plan)
+        self._sio.on("evaluation",self._on_evaluation)
+        self._sio.on("done", self._on_done)
         self._seed_content=""
         self._noise = (np.random.default_rng().standard_normal(OUT_RATE * 10) * NOISE_LEVEL).astype(np.float32)
         self._noise_pos = 0
@@ -64,6 +66,7 @@ class Core:
         self._sio_server.on("start_interview",self._on_start_interview)
         self._sio_server.on("audio_in", self._on_audio_in)
         self._sio_server.on("playback_done", self._on_playback_done)
+        self._sio_server.on("disconnect",self._on_disconnect)
         self._sid=""
         self._utt = 0
         self._played = {}
@@ -72,7 +75,6 @@ class Core:
         self._plan_slot_index=0
         self._current_speaker_name=""
         self._back_ready=asyncio.Event()
-        self._current_speaker_name=""
     def _calculate_slot_prompt(self)->tuple[str,str,str,bool]:
         if self._plan_segment_index==len(self._plan_segment_list):
             return "","","",True
@@ -103,7 +105,7 @@ class Core:
                                                  goal=segment["goal"], angle=slot["angle"],
                                                  must_cover="\n".join([f"- {item}" for item in slot["must_cover"]]),
                                                  max_followups=slot["max_followups"], position_rule=position_rule,
-                                                 branch_hint=BRANCH_HINT_TEMPLATE.format(branch_hint=slot.get("branch_hint", "")))
+                                                 branch_hint=BRANCH_HINT_TEMPLATE.format(branch_hint=slot.get("branch_hint", "")),name=NAMES[speaker])
             if self._plan_slot_index==0:
                 self._plan_slot_index=1
             else:
@@ -143,7 +145,17 @@ class Core:
         self._seed_content = WARMUP_START_CUE
         await self._sio.emit("prepare_plan")
         self.start_conversation()
+    async def _on_evaluation(self,data:str):
+        if self._active:
+            return
+        self._out_q.async_q.put_nowait(("evaluation", {"data": data}))
+    async def _on_done(self):
+        if self._active:
+            return
+        self._out_q.async_q.put_nowait(("done", {}))
     async def _socket_plan(self,data:str):
+        if not self._active:
+            return
         plan:Plan=json.loads(data)
         self._plan_segment_list=plan["segments"]
         prompt,speaker,name,_=self._calculate_slot_prompt()
@@ -205,21 +217,21 @@ class Core:
         prompt, speaker,name,_is_end = self._calculate_slot_prompt()
         if not _is_end:
             self._client.update_config(prompt, speaker,{"name":name},[
-            CallTool(
-                name="end_interview",
-                description=END_INTERVIEW_DESCRIPTION,
-                parameters=CallToolParameters(
-                    properties={
-                        "reason": ["candidate_requested"]
-                    },
-                    required=["reason"]
+                CallTool(
+                    name="end_interview",
+                    description=END_INTERVIEW_DESCRIPTION,
+                    parameters=CallToolParameters(
+                        properties={
+                            "reason": ["candidate_requested"]
+                        },
+                        required=["reason"]
+                    )
+                ),
+                CallTool(
+                    name="slot_done",
+                    description=SLOT_DONE_DESCRIPTION,
                 )
-            ),
-            CallTool(
-                name="slot_done",
-                description=SLOT_DONE_DESCRIPTION,
-            )
-        ])
+            ])
             self._need_switch = True
             self._back_ready.clear()
             await self._client.start_back()
@@ -245,6 +257,8 @@ class Core:
                 await asyncio.sleep(0.1)
                 continue
             if not error:
+                if self._out_text.startswith("Great, let's get started.") and not self._need_switch:
+                    self._need_switch=True
                 in_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker="candidate",text=self._input_text) if self._input_text else ""
                 out_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker=self._current_speaker_name,text=self._out_text) if self._out_text else ""
                 self._input_text_list.append(in_txt)
@@ -254,7 +268,7 @@ class Core:
             self._out_q.async_q.put_nowait(("utterance_end", {"utt": utt}))
             await self._wait_played(utt)
             if self._need_switch:
-                prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(summary="",recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
+                prompt=TRANSCRIPT_MESSAGE_TEMPLATE.format(recent="\n".join([item for pair in zip(self._input_text_list, self._output_text_list) for item in pair]))
                 await self._back_ready.wait()
                 await self._client.seed_back(prompt+"\n\n"+SLOT_CUE,True)
                 await self._client.switch()
@@ -314,3 +328,20 @@ class Core:
             self._active = False
             self._run_loop.call_soon_threadsafe(self._stop_conversation_event.set)
             self._out_q.async_q.put_nowait(("session_closed", {}))
+            self._need_switch = False
+            self._sid = ""
+            self._utt = 0
+            self._played = {}
+            self._plan_segment_list = []
+            self._plan_segment_index = 0
+            self._plan_slot_index = 0
+            self._current_speaker_name = ""
+            self._back_ready.clear()
+            self._input_text_list=[]
+            self._output_text_list=[]
+            print("conversation stopped")
+
+    async def _on_disconnect(self, sid, reason=None):
+        if sid != self._sid:
+            return
+        self.stop_conversation()

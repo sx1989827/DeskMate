@@ -56,3 +56,6 @@ class VoiceModel(ABC):
     @abstractmethod
     def get_metadata(self)->Any:
         pass
+    @abstractmethod
+    async def ack_tool(self, call_id: str, name: str):
+        pass
