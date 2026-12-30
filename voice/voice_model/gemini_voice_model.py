@@ -6,7 +6,7 @@ import time
 from google.genai.live import AsyncSession
 
 
-from voice.config import END_INTERVIEW_DESCRIPTION, SLOT_DONE_DESCRIPTION, SLOT_DONE_PARAMS, \
+from voice.config import END_INTERVIEW_DESCRIPTION, SLOT_DONE_DESCRIPTION, \
     WARMUP_DONE_DESCRIPTION, CUSTOM_VOCABULARY
 from voice.util import CallTool
 from voice.voice_model.model import VoiceModel, VoiceModelItem, VoiceModelItemFunction

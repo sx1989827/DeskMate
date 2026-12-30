@@ -72,6 +72,7 @@ class Core:
         self._plan_slot_index=0
         self._current_speaker_name=""
         self._back_ready=asyncio.Event()
+        self._current_speaker_name=""
     def _calculate_slot_prompt(self)->tuple[str,str,str,bool]:
         if self._plan_segment_index==len(self._plan_segment_list):
             return "","","",True
@@ -184,7 +185,7 @@ class Core:
         if item.output_text:
             self._out_text+=item.output_text
         if item.data:
-            self._out_q.async_q.put_nowait(("audio_out", {"utt": self._utt, "data": item.data}))
+            self._out_q.async_q.put_nowait(("audio_out", {"utt": self._utt, "data": item.data,"speaker":self._current_speaker_name}))
         if item.functions:
             for f in item.functions:
                 if f.name=="end_interview":
@@ -235,7 +236,7 @@ class Core:
             self._input_text=""
             self._out_text=""
             error=False
-            name=self._client.get_metadata()["name"]
+            self._current_speaker_name=self._client.get_metadata()["name"]
             try:
                 await self._client.recv(self._recv)
             except Exception as e:
@@ -245,7 +246,7 @@ class Core:
                 continue
             if not error:
                 in_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker="candidate",text=self._input_text) if self._input_text else ""
-                out_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker=name,text=self._out_text) if self._out_text else ""
+                out_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker=self._current_speaker_name,text=self._out_text) if self._out_text else ""
                 self._input_text_list.append(in_txt)
                 self._output_text_list.append(out_txt)
                 await self._sio.emit("transcript",{"input":in_txt,"output":out_txt})

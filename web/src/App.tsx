@@ -27,6 +27,8 @@ function App() {
     const logEl = useRef<HTMLDivElement>(null)
     const evalEl = useRef<HTMLPreElement>(null)
     const statusEl = useRef<HTMLSpanElement>(null)
+    const [sarahWH,setSarahWH] = useState("w-40 h-40")
+    const [mikeWH,setMikeWH] = useState("w-40 h-40")
     const [btnValue, setBtnValue] = useState("Start interview")
     async function shutdown() {
         await mic.stop(); // 释放麦克风；下一场面试需要重新"检查麦克风"
@@ -67,15 +69,22 @@ function App() {
     }
 
     useEffect(() => {
-        socket.on('audio_out', (msg: { utt: string; data: ArrayBuffer }) => {
+        socket.on('audio_out', (msg: { utt: string; data: ArrayBuffer,speaker:string }) => {
             closeMic();
             player.enqueue(msg.utt, msg.data);
+            if(msg.speaker.toLocaleLowerCase()=="sarah") {
+                setSarahWH("w-50 h-50")
+            } else if(msg.speaker.toLocaleLowerCase()=="mike") {
+                setMikeWH("w-50 h-50")
+            }
         });
         socket.on('utterance_end', async ({utt}: { utt: string }) => {
             await player.whenDrained();
             socket.emit('playback_done', {utt});
             clearTimeout(reopenTimer);
             reopenTimer = setTimeout(() => (micOpen = true), ECHO_TAIL_MS);
+            setSarahWH("w-40 h-40")
+            setMikeWH("w-40 h-40")
         });
 
         socket.on('flush', ({utt}: { utt?: string }) => {
@@ -105,12 +114,21 @@ function App() {
 
     }, [])
     return (
-        <>
-            <Button onClick={startInterview}>Start interview</Button>
-            <span ref={statusEl}></span>
-            <div ref={logEl}></div>
-            <pre ref={evalEl}></pre>
-        </>
+        <div className={"flex"}>
+            <div className={"flex justify-center items-center h-dvh flex-col gap-5 w-3/4"}>
+                <div className={"flex w-full justify-center items-center gap-5"}>
+                    <div className={`${sarahWH} flex justify-center items-center bg-gray-600 text-white`}>Sarah</div>
+                    <div className={`${mikeWH} flex justify-center items-center bg-gray-600 text-white`}>Mike</div>
+                </div>
+                <Button onClick={startInterview} className={"bg-blue-500"}>Start interview</Button>
+                <span ref={statusEl}></span>
+            </div>
+            <div className={"flex h-dvh flex-col gap-5 w-1/4 overflow-auto"}>
+                <div ref={logEl}></div>
+                <pre ref={evalEl}></pre>
+            </div>
+        </div>
+
     )
 }
 
