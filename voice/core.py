@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np, sounddevice as sd
 import uvicorn
 
-from agent.config import B_NAME, A_NAME
+from agent.config import B_NAME, A_NAME, PROFILE_PATH
 from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
      SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
@@ -17,6 +17,7 @@ from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
 import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
+from voice.profile import ProfileStore, Profile
 from voice.util import util, EventType, Plan, Segment, CallTool, CallToolParameters
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
@@ -40,6 +41,10 @@ class Core:
         self._sio.on("plan",self._socket_plan)
         self._sio.on("evaluation",self._on_evaluation)
         self._sio.on("done", self._on_done)
+        self._sio.on("plan_progress", self._on_plan_progress)
+        self._sio.on("plan_error", self._on_plan_error)
+        self._profile_store = ProfileStore(PROFILE_PATH)
+        self._session_profile: Profile | None = None
         self._seed_content=""
         self._noise = (np.random.default_rng().standard_normal(OUT_RATE * 10) * NOISE_LEVEL).astype(np.float32)
         self._noise_pos = 0
@@ -49,6 +54,8 @@ class Core:
         self._sio_server.on("audio_in", self._on_audio_in)
         self._sio_server.on("playback_done", self._on_playback_done)
         self._sio_server.on("disconnect",self._on_disconnect)
+        self._sio_server.on("get_profile", self._on_get_profile)
+        self._sio_server.on("save_profile", self._on_save_profile)
         self._sid=""
         self._utt = 0
         self._played = {}
@@ -121,13 +128,48 @@ class Core:
             self._in_q.async_q.put_nowait(data)
         except asyncio.QueueFull:
             pass
+    async def _on_get_profile(self, sid, data=None):
+        return self._profile_store.load()
+    async def _on_save_profile(self, sid, data=None):
+        try:
+            return {"ok": True, "profile": self._profile_store.save(data)}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
     async def _on_start_interview(self, sid, data=None):
         if self._active:
             return
+        profile = self._profile_store.load()
+        error = ""
+        if not profile["resume"].strip() or not profile["jd"].strip():
+            error = "Please fill in your resume and the job description first."
+        elif not self._sio.connected:
+            error = "The planning agent is not running. Start run_agent.py and try again."
+        if error:
+            await self._sio_server.emit("plan_error", error, to=sid)
+            return
         self._sid = sid
+        self._session_profile = profile
         self._seed_content = WARMUP_START_CUE
-        await self._sio.emit("prepare_plan")
+        await self._sio.emit("prepare_plan", {
+            "resume": profile["resume"],
+            "jd": profile["jd"],
+            "repos": [r for r in profile["repos"] if r["enabled"]],
+        })
         self.start_conversation()
+    async def _on_plan_progress(self, msg: str):
+        if self._active:
+            self._out_q.async_q.put_nowait(("plan_progress", {"msg": msg}))
+    async def _on_plan_error(self, msg: str):
+        if not self._active:
+            return
+        self._out_q.async_q.put_nowait(("plan_error", {"msg": msg}))
+        self.stop_conversation()
+    async def _cancel_plan(self):
+        if self._sio.connected:
+            try:
+                await self._sio.emit("cancel_plan")
+            except Exception as e:
+                print(f"cancel_plan failed: {e}")
     async def _on_evaluation(self,data:str):
         if self._active:
             return
@@ -276,8 +318,9 @@ class Core:
         await asyncio.gather(*pending, return_exceptions=True)
         await self._sio.disconnect()
     def _init_client(self):
-        resume_content = Path("/Users/sunxin/PycharmProjects/DeskMate/resume").read_text(encoding="utf-8")
-        jd_content = Path("/Users/sunxin/PycharmProjects/DeskMate/jd").read_text(encoding="utf-8")
+        profile = self._session_profile or self._profile_store.load()
+        resume_content = profile["resume"]
+        jd_content = profile["jd"]
         self._client = GeminiVoiceModel(WARMUP_PROMPT_TEMPLATE.format(resume=resume_content, jd=jd_content), SPEAKER_B,
                                         MODEL,
                                         {"name": B_NAME}, [
@@ -339,6 +382,7 @@ class Core:
             self._active = False
             self._run_loop.call_soon_threadsafe(self._stop_conversation_event.set)
             self._out_q.async_q.put_nowait(("session_closed", {}))
+            self._run_loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._cancel_plan()))
             self._need_switch = False
             self._utt = 0
             self._played = {}

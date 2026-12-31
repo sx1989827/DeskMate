@@ -8,6 +8,8 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
+import {ProfileForm} from "./ProfileForm.tsx";
+import {emptyProfile, type Profile} from "./profile.ts";
 type Phase = 'idle' | 'preparing' | 'interviewing' | 'evaluating' | 'done';
 const socket = io('http://127.0.0.1:5002',{transports: ['websocket'], autoConnect: false});
 const mic = new MicCapture();
@@ -33,6 +35,10 @@ function App() {
     const [mikeWH,setMikeWH] = useState("w-40 h-40")
     const [btnValue, setBtnValue] = useState("Start interview")
     const [evaluation,setEvaluation]=useState("")
+    const [uiPhase, setUiPhase] = useState<Phase>('idle')
+    const [profile, setProfile] = useState<Profile>(emptyProfile)
+    const [profileMsg, setProfileMsg] = useState("")
+    const [saving, setSaving] = useState(false)
     async function shutdown() {
         await mic.stop(); // 释放麦克风；下一场面试需要重新"检查麦克风"
         await player.close();
@@ -40,6 +46,7 @@ function App() {
     }
     function setPhase(p: Phase, text?: string) {
         phase = p;
+        setUiPhase(p);
         statusEl.current!.textContent = text ?? p;
         const between = p === 'idle' || p === 'done';
         setBtnValue(between ? 'Start interview' : 'End interview');
@@ -54,7 +61,33 @@ function App() {
         logEl.current!.scrollTop = logEl.current!.scrollHeight;
     }
 
+    async function saveProfile(): Promise<boolean> {
+        if (!socket.connected) {
+            setProfileMsg("Not connected to the server.");
+            return false;
+        }
+        setSaving(true);
+        try {
+            const res = await socket.timeout(10000).emitWithAck('save_profile', profile) as
+                { ok: boolean; error?: string; profile?: Profile };
+            if (!res.ok) {
+                setProfileMsg(res.error ?? "Could not save.");
+                return false;
+            }
+            if (res.profile) setProfile(res.profile);
+            setProfileMsg("Saved.");
+            return true;
+        } catch {
+            setProfileMsg("The server did not answer.");
+            return false;
+        } finally {
+            setSaving(false);
+        }
+    }
+
     async function startInterview() {
+        if (phase !== 'idle' && phase !== 'done') return;
+        if (!(await saveProfile())) return;
         player.init();
         try {
             await mic.start();
@@ -65,14 +98,34 @@ function App() {
         }
         logEl.current!.textContent = '';
         setEvaluation("");
-        socket.connect();
-        socket.emit('start_interview'); // 连接建立前 emit 的消息会被缓存，连上后再发出
+        socket.emit('start_interview');
         player.beep();
         setPhase('preparing', 'Preparing your interview…');
         void player.startAmbience()
     }
 
     useEffect(() => {
+        socket.on('connect', async () => {
+            try {
+                const p = await socket.timeout(10000).emitWithAck('get_profile') as Profile;
+                setProfile(p);
+            } catch {
+                setProfileMsg("Could not load your saved profile.");
+            }
+        });
+        socket.connect();
+
+        socket.on('plan_progress', ({msg}: { msg: string }) => {
+            if (phase === 'preparing') statusEl.current!.textContent = `Preparing your interview… ${msg}`;
+        });
+
+        socket.on('plan_error', (e: { msg: string } | string) => {
+            const msg = typeof e === 'string' ? e : e.msg;
+            setPhase('idle', msg);
+            player.stopAmbience();
+            void shutdown();
+        });
+
         socket.on('audio_out', (msg: { utt: string; data: ArrayBuffer,speaker:string }) => {
             closeMic();
             player.enqueue(msg.utt, msg.data);
@@ -105,6 +158,7 @@ function App() {
         });
 
         socket.on('session_closed', () => {
+            if (phase === 'idle') return; // the interview never started (plan error)
             setPhase('evaluating', 'Evaluating…')
             player.stopAmbience()
         });
@@ -126,13 +180,18 @@ function App() {
     }, [])
     return (
         <div className={"flex"}>
-            <div className={"flex justify-center items-center h-dvh flex-col gap-5 w-3/4"}>
+            <div className={"flex items-center h-dvh flex-col gap-5 w-3/4 overflow-auto py-8 px-6"}>
                 <div className={"flex w-full justify-center items-center gap-5"}>
                     <div className={`${sarahWH} flex justify-center items-center bg-gray-600 text-white`}>Sarah</div>
                     <div className={`${mikeWH} flex justify-center items-center bg-gray-600 text-white`}>Mike</div>
                 </div>
-                <Button onClick={startInterview} className={"bg-blue-500"}>Start interview</Button>
+                <Button onClick={startInterview} className={"bg-blue-500"}
+                        disabled={uiPhase !== 'idle' && uiPhase !== 'done'}>Start interview</Button>
                 <span ref={statusEl}></span>
+                {(uiPhase === 'idle' || uiPhase === 'done') && (
+                    <ProfileForm profile={profile} onChange={setProfile} onSave={() => void saveProfile()}
+                                 saving={saving} message={profileMsg}/>
+                )}
             </div>
             <div className={"flex h-dvh flex-col gap-5 w-1/4 overflow-auto"}>
                 <div ref={logEl} className={"mb-5"}></div>

@@ -144,6 +144,21 @@ python run_voice.py
 
 Say **"hi mate"**, wait for the beep, and answer the interviewer. When the interview ends, the evaluation is printed in the agent terminal and saved to `agent/save/<timestamp>.json`.
 
+### Resume, JD and projects
+
+Open the web page and fill in your resume, the job description and one or more public GitHub repositories. Give each repository the name your resume uses for it (for example "DeskMate"), so the interviewers call it by that name. Tick the projects you want to be asked about this time. Everything is saved to `data/profile.json` when you press **Save** or **Start interview**.
+
+### How the code is read, and cached
+
+Planning runs in two stages:
+
+1. **Repo brief (cached).** For each ticked repository, the agent asks GitHub for the latest commit (`git ls-remote`, no download). If a brief for that commit already exists in `data/briefs/`, it is reused and the code is not read again. Otherwise the repository is shallow-cloned into `data/repos/<owner>__<repo>/` and the agent reads it once, writing a JSON brief: architecture, modules, design decisions and trade-offs, limitations, notable numbers and interview hooks, with file paths. Briefs do not depend on the resume or JD, so they stay valid until you push new code.
+2. **Plan (every interview).** The resume, the JD and the briefs go into the planning prompt. The planner may spot-check a few files, but most of the time it needs one model call instead of a long tool-calling loop, which is where the token saving comes from. The plan itself is not cached, so repeated practice sessions get different questions.
+
+Changing `BRIEF_SYSTEM_PROMPT` should come with a bump of `BRIEF_VERSION` in `agent/config.py`, so old briefs are regenerated.
+
+Only `https://github.com/<owner>/<repo>` URLs are accepted. Repositories are cloned with symlinks disabled and any remaining links removed, `.git` is deleted after checkout, the size is capped (`MAX_REPO_MB`), and the filesystem MCP server's only root is `data/repos/`, with read-only tools.
+
 ## Configuration
 
 | Setting | File | Default | Description |
@@ -153,7 +168,12 @@ Say **"hi mate"**, wait for the beep, and answer the interviewer. When the inter
 | `TURNS` | `voice/config.py` | `10` | Turns before the live session is rotated |
 | `SILENCE_CLOSE` | `voice/config.py` | `60` | Seconds of silence before the session closes |
 | `PROMPT` | `voice/config.py` | — | Interviewer persona and ending rules |
-| `MAX_STEPS` | `agent/config.py` | `30` | Max tool-calling steps for the planner |
+| `BRIEF_MAX_STEPS` | `agent/config.py` | `30` | Max tool-calling steps for reading one repository |
+| `PLAN_MAX_STEPS` | `agent/config.py` | `6` | Max tool-calling steps for the plan (spot checks only) |
+| `BRIEF_VERSION` | `agent/config.py` | `1` | Bump to invalidate cached briefs |
+| `BRIEF_CONCURRENCY` | `agent/config.py` | `2` | Repositories read at the same time |
+| `MAX_REPO_MB` | `agent/config.py` | `300` | Largest repository that will be checked out |
+| `DESKMATE_DATA_DIR` | environment | `data/` | Where the profile, checkouts and briefs are stored |
 | `MAX_TOOL_OUTPUT` | `agent/config.py` | `8000` | Characters kept from each tool result |
 | `ALLOWED_TOOLS` | `agent/config.py` | read-only FS tools | MCP tools the planner may call |
 
