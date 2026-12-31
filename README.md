@@ -154,7 +154,9 @@ When the interview ends, the evaluation appears on the page and is saved to `age
    git clone https://github.com/sx1989827/DeskMate.git && cd DeskMate
    sudo DESKMATE_DOMAIN=deskmate.example.com DESKMATE_PASSWORD='choose-one' bash deploy/setup.sh
    ```
-4. Put your keys in `/opt/deskmate/.env` (template in `deploy/env.example`), then `sudo systemctl restart deskmate`.
+4. Keys, either way:
+   - **SSM Parameter Store (recommended on EC2):** create a SecureString parameter `/deskmate/env` whose value is the whole `.env` (template in `deploy/env.example`), and allow the instance role `ssm:GetParameter` on `parameter/deskmate/*`. The service loads it into `/opt/deskmate/.env` before every start, so changing a key is: edit the parameter, then `sudo systemctl restart deskmate`.
+   - **By hand:** edit `/opt/deskmate/.env`, then `sudo systemctl restart deskmate`.
 
 Run the same command again to update to the latest `main`. Logs: `journalctl -u deskmate -f` and `journalctl -u caddy -f`. The server needs about 3 GB of memory; on smaller machines the script adds a swap file. The local wake-word engine is not installed on servers (it needs a sound card library); the page's Start button replaces it.
 
