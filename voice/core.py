@@ -1,4 +1,5 @@
 import json
+import os
 import queue
 import asyncio
 import threading
@@ -8,7 +9,7 @@ from pathlib import Path
 import numpy as np, sounddevice as sd
 import uvicorn
 
-from agent.config import B_NAME, A_NAME, PROFILE_PATH
+from agent.config import B_NAME, A_NAME, PROFILE_PATH, PROJECT_ROOT
 from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     WARMUP_PROMPT_TEMPLATE, SPEAKER_B, SPEAKER_A, CLOSING_PROMPT_TEMPLATE, WARMUP_START_CUE, \
      SLOT_PROMPT_TEMPLATE, PERSONAS, NAMES, ROLES, SCENARIO_LINE_TEMPLATE, FIRST_SPEAKER_RULE, \
@@ -18,6 +19,7 @@ import janus
 import socketio
 from voice.memory import Memory, MemoryDataChat
 from voice.profile import ProfileStore, Profile
+from voice.part_end import fallback_reason
 from voice.util import util, EventType, Plan, Segment, CallTool, CallToolParameters
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
@@ -26,6 +28,22 @@ from voice.wakeup import Wakeup
 from audiotsm import wsola
 from audiotsm.io.array import ArrayReader, ArrayWriter
 NOISE_LEVEL = 150
+
+def web_static_files() -> dict | None:
+    """With DESKMATE_SERVE_WEB=1 (run.py --prod), serve the built page from this server, so the
+    browser, the page and the socket all use one origin and one port."""
+    if os.getenv("DESKMATE_SERVE_WEB") != "1":
+        return None
+    dist = PROJECT_ROOT / "web" / "dist"
+    if not (dist / "index.html").is_file():
+        print("DESKMATE_SERVE_WEB is set but web/dist is missing; run `npm --prefix web run build`")
+        return None
+    files: dict = {"/": {"filename": str(dist / "index.html"), "content_type": "text/html"}}
+    for p in dist.iterdir():
+        if p.name != "index.html":
+            files["/" + p.name] = str(p) + ("/" if p.is_dir() else "")
+    return files
+
 class Core:
     def __init__(self):
         self._in_q = janus.Queue()
@@ -49,7 +67,7 @@ class Core:
         self._noise = (np.random.default_rng().standard_normal(OUT_RATE * 10) * NOISE_LEVEL).astype(np.float32)
         self._noise_pos = 0
         self._sio_server = socketio.AsyncServer(async_mode="asgi",cors_allowed_origins="*")
-        self._io_server = socketio.ASGIApp(self._sio_server)
+        self._io_server = socketio.ASGIApp(self._sio_server, static_files=web_static_files())
         self._sio_server.on("start_interview",self._on_start_interview)
         self._sio_server.on("audio_in", self._on_audio_in)
         self._sio_server.on("playback_done", self._on_playback_done)
@@ -65,6 +83,16 @@ class Core:
         self._current_speaker_name=""
         self._back_ready=asyncio.Event()
         self._switching = False
+        self._reset_part_state()
+    def _reset_part_state(self):
+        # What the connection that is speaking right now is doing.
+        self._part_kind = "warmup"          # "warmup" | "slot" | "closing"
+        self._part_max_followups: int | None = None
+        self._part_turns = 0
+        self._end_requested = False         # this part has already been ended (tool call or fallback)
+        # Prepared by _calculate_slot_prompt for the back connection; applied on switch.
+        self._next_kind = "slot"
+        self._next_max_followups: int | None = None
     def _calculate_slot_prompt(self)->tuple[str,str,str,bool]:
         if self._plan_segment_index==len(self._plan_segment_list):
             return "","","",True
@@ -76,6 +104,8 @@ class Core:
             self._plan_slot_index = 0
             self._plan_segment_index +=1
             speaker_name=B_NAME
+            self._next_kind = "closing"
+            self._next_max_followups = None
         else:
             slot = slots[self._plan_slot_index]
             speaker = slot["speaker"]
@@ -96,6 +126,8 @@ class Core:
                                                  must_cover="\n".join([f"- {item}" for item in slot["must_cover"]]),
                                                  max_followups=slot["max_followups"], position_rule=position_rule,
                                                  branch_hint=BRANCH_HINT_TEMPLATE.format(branch_hint=slot.get("branch_hint", "")),name=NAMES[speaker])
+            self._next_kind = "slot"
+            self._next_max_followups = int(slot.get("max_followups", 2) or 0)
             if self._plan_slot_index==0:
                 self._plan_slot_index=1
             else:
@@ -229,15 +261,30 @@ class Core:
                     print("end_interview")
                     reason = (f.args or {}).get("reason", "")
                     asyncio.create_task(self._end_interview(reason))
-                elif f.name=="slot_done":
-                    print("slot done")
-                    asyncio.create_task(self._slot_done())
-                elif f.name=="warmup_done":
-                    print("warmup done")
-                    asyncio.create_task(self._warmup_done())
+                elif f.name in ("slot_done", "warmup_done"):
+                    self._request_end_of_part(f"tool {f.name}")
         self._update_last_activity()
-    async def _warmup_done(self):
-        self._need_switch=True
+    def _request_end_of_part(self, source: str):
+        """The single way a part ends, whether the model called the tool or a fallback fired.
+        A second request for the same part is ignored, otherwise _slot_done would run twice
+        and the plan cursor would skip a slot."""
+        if self._end_requested:
+            print(f"end of part ignored ({source}): already requested")
+            return
+        self._end_requested = True
+        print(f"end of {self._part_kind} ({source})")
+        if self._part_kind == "warmup":
+            self._need_switch = True
+        else:
+            asyncio.create_task(self._slot_done())
+    def _check_fallbacks(self):
+        """Called after every interviewer turn, before the switch check."""
+        if not self._out_text.strip() or self._end_requested:
+            return
+        self._part_turns += 1
+        reason = fallback_reason(self._part_kind, self._out_text, self._part_turns, self._part_max_followups)
+        if reason:
+            self._request_end_of_part(reason)
     async def _slot_done(self):
         prompt, speaker,name,_is_end = self._calculate_slot_prompt()
         if not _is_end:
@@ -282,8 +329,7 @@ class Core:
                 await asyncio.sleep(0.1)
                 continue
             if not error:
-                if self._out_text.startswith("Great, let's get started.") and not self._need_switch:
-                    self._need_switch=True
+                self._check_fallbacks()
                 in_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker="candidate",text=self._input_text) if self._input_text else ""
                 out_txt=TRANSCRIPT_LINE_TEMPLATE.format(speaker=self._current_speaker_name,text=self._out_text) if self._out_text else ""
                 self._input_text_list.append(in_txt)
@@ -300,6 +346,10 @@ class Core:
                 await self._back_ready.wait()
                 await self._client.seed_back(prompt+"\n\n"+SLOT_CUE,True)
                 await self._client.switch()
+                self._part_kind = self._next_kind
+                self._part_max_followups = self._next_max_followups
+                self._part_turns = 0
+                self._end_requested = False
                 self._need_switch = False
                 self._switching = False
     async def _runloop(self):
@@ -367,6 +417,7 @@ class Core:
     def start_conversation(self):
         if self._run_loop and self._stop_conversation_event:
             self._active = True
+            self._reset_part_state()
             self._stop_conversation_event.clear()
             self._vad.reset()
             self._update_last_activity()
@@ -394,6 +445,7 @@ class Core:
             self._input_text_list=[]
             self._output_text_list=[]
             self._switching = False
+            self._reset_part_state()
             print("conversation stopped")
 
     async def _on_disconnect(self, sid, reason=None):
