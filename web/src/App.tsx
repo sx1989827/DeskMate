@@ -11,7 +11,10 @@ import rehypeSanitize from "rehype-sanitize";
 import {ProfileForm} from "./ProfileForm.tsx";
 import {emptyProfile, type Profile} from "./profile.ts";
 type Phase = 'idle' | 'preparing' | 'interviewing' | 'evaluating' | 'done';
-const socket = io('http://127.0.0.1:5002',{transports: ['websocket'], autoConnect: false});
+// In development the page comes from Vite (5173) and the socket from the voice server (5002).
+// Built with `run.py --prod`, the voice server serves the page itself, so the socket is same-origin.
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL ?? (import.meta.env.DEV ? 'http://127.0.0.1:5002' : window.location.origin);
+const socket = io(SOCKET_URL, {transports: ['websocket'], autoConnect: false});
 const mic = new MicCapture();
 const player = new PcmPlayer(24000, 0.3);
 let phase: Phase = 'idle' as Phase;

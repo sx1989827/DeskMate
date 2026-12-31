@@ -132,17 +132,16 @@ pip install google-genai openai mcp python-socketio uvicorn python-dotenv \
 
 ## Usage
 
-Start the agent first, then the voice interviewer, in two terminals from the project root:
+One command starts everything (agent, voice server and web page). Ctrl+C stops all of them, and if one crashes the others are stopped too:
 
 ```bash
-python run_agent.py
+uv run run.py          # development: page with hot reload at http://localhost:5173
+uv run run.py --prod   # one port: builds the page if it changed, served by the voice server at http://localhost:5002
 ```
 
-```bash
-python run_voice.py
-```
+`--prod` is the mode to deploy: the page and the socket share one origin and port, so only port 5002 (behind HTTPS) needs to be exposed. `run_agent.py` and `run_voice.py` still work on their own if you prefer separate terminals.
 
-Say **"hi mate"**, wait for the beep, and answer the interviewer. When the interview ends, the evaluation is printed in the agent terminal and saved to `agent/save/<timestamp>.json`.
+When the interview ends, the evaluation appears on the page and is saved to `agent/save/<timestamp>.json`.
 
 ### Resume, JD and projects
 
