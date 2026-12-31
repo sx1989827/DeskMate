@@ -143,6 +143,21 @@ uv run run.py --prod   # one port: builds the page if it changed, served by the 
 
 When the interview ends, the evaluation appears on the page and is saved to `agent/save/<timestamp>.json`.
 
+### Deploying to a server
+
+`deploy/setup.sh` installs DeskMate on a fresh Ubuntu/Debian or Amazon Linux 2023 machine: Node 22, uv with Python 3.13, CPU-only torch, the built page, a `deskmate` systemd service running `run.py --prod`, and Caddy in front of it with automatic HTTPS and a login prompt (basic auth), so strangers cannot spend your API credits.
+
+1. Point a DNS **A record** for your domain at the server. On Cloudflare, use "DNS only" (grey cloud).
+2. Open ports **80 and 443** to the internet (80 is needed for the certificate). Ports 5001 and 5002 stay closed; the app listens on 127.0.0.1 only.
+3. On the server:
+   ```bash
+   git clone https://github.com/sx1989827/DeskMate.git && cd DeskMate
+   sudo DESKMATE_DOMAIN=deskmate.example.com DESKMATE_PASSWORD='choose-one' bash deploy/setup.sh
+   ```
+4. Put your keys in `/opt/deskmate/.env` (template in `deploy/env.example`), then `sudo systemctl restart deskmate`.
+
+Run the same command again to update to the latest `main`. Logs: `journalctl -u deskmate -f` and `journalctl -u caddy -f`. The server needs about 3 GB of memory; on smaller machines the script adds a swap file. The local wake-word engine is not installed on servers (it needs a sound card library); the page's Start button replaces it.
+
 ### Resume, JD and projects
 
 Open the web page and fill in your resume, the job description and one or more public GitHub repositories. Give each repository the name your resume uses for it (for example "DeskMate"), so the interviewers call it by that name. Tick the projects you want to be asked about this time. Everything is saved to `data/profile.json` when you press **Save** or **Start interview**.
