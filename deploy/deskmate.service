@@ -10,6 +10,8 @@ WorkingDirectory=/opt/deskmate
 Environment=HOME=/var/lib/deskmate
 Environment=DESKMATE_HOST=127.0.0.1
 Environment=PATH=/opt/deskmate/.venv/bin:/usr/local/bin:/usr/bin:/bin
+# '+' runs this as root: it reads the keys from SSM Parameter Store into .env (see deploy/fetch-env.sh)
+ExecStartPre=+/opt/deskmate/deploy/fetch-env.sh
 ExecStart=/opt/deskmate/.venv/bin/python run.py --prod
 Restart=always
 RestartSec=5
