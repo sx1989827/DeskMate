@@ -316,6 +316,8 @@ class Core:
                 for task in pending:
                     task.cancel()
                 await asyncio.gather(*pending,return_exceptions=True)
+            except Exception as e:
+                self.stop_conversation()
             finally:
                 print("finally")
                 await self._client.stop(True)

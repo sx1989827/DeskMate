@@ -68,8 +68,8 @@ class GeminiVoiceModel(VoiceModel):
                     silence_duration_ms=1300,
                 )
             ), context_window_compression=types.ContextWindowCompressionConfig(
-                trigger_tokens=12000,
-                sliding_window=types.SlidingWindow(target_tokens=4000),
+                trigger_tokens=100000,
+                sliding_window=types.SlidingWindow(target_tokens=60000),
             ),input_audio_transcription=types.AudioTranscriptionConfig(custom_vocabulary=CUSTOM_VOCABULARY),
                                                output_audio_transcription=types.AudioTranscriptionConfig(),
                                                system_instruction=self._prompt,tools=[
