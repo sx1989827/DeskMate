@@ -9,3 +9,5 @@ resume
 /voice/voice_model/__pycache__
 /voice/data.json
 /node_modules
+/agent/__pycache__
+/data

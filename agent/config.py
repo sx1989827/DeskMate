@@ -1,12 +1,29 @@
+from pathlib import Path
+
 from dotenv import load_dotenv
 import os
 load_dotenv()
-MAX_STEPS=30
 MAX_TOOL_OUTPUT=8000
 BASE_URL=os.getenv("AGENT_BASE_URL")
 MODEL=os.getenv("AGENT_MODEL")
-PATH="/Users/sunxin/PycharmProjects/Rag/source"
 API_KEY=os.getenv("AGENT_API_KEY")
+
+# Everything the app stores lives under data/ (git-ignored).
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.getenv("DESKMATE_DATA_DIR", PROJECT_ROOT / "data")).resolve()
+REPOS_DIR = DATA_DIR / "repos"          # checked-out candidate repositories (the MCP server's only root)
+BRIEF_DIR = DATA_DIR / "briefs"         # cached repo briefs, one JSON file per repo + commit
+PROFILE_PATH = DATA_DIR / "profile.json"  # resume, JD and repository list saved from the web page
+SAVE_DIR = PROJECT_ROOT / "agent" / "save"
+
+# Bump this whenever BRIEF_SYSTEM_PROMPT changes, so old cached briefs are not reused.
+BRIEF_VERSION = 1
+BRIEF_MAX_STEPS = 30       # tool-using steps for reading one repository
+PLAN_MAX_STEPS = 6         # the plan step may spot-check a few files, nothing more
+BRIEF_CONCURRENCY = 2      # repositories read at the same time
+GIT_LS_REMOTE_TIMEOUT = 30
+GIT_CLONE_TIMEOUT = 180
+MAX_REPO_MB = 300
 A_NAME = "Mike"
 A_ROLE = "Tech Lead"
 B_NAME = "Sarah"
@@ -24,7 +41,13 @@ SYSTEM_PROMPT="""You are preparing a two-person panel interview for a senior eng
 [JD]
 {jd}
 
-Use the tools to read the candidate's repository. Read enough code to understand the real design decisions, not just the file list.
+[PROJECT BRIEFS]
+{briefs}
+
+The project briefs above were written by an engineer who read each repository's code. They are your main source for anything about the code: design decisions, file paths, limitations. Each brief has a "name"; always refer to a project by that name, the same way the resume does, never by a description of what it does. You may use the tools to check one specific detail a brief leaves unclear, but only a few reads at most.
+
+## Projects
+If several projects are given, pick the one or two most relevant to the JD for project_deep_dive segments. Other projects may appear at most as one follow-up, or not at all. Never spread the interview evenly across projects. If no briefs are given, base project segments on the resume alone and use no "code: " evidence.
 
 ## How this interview works
 The plan is a list of SEGMENTS. Each segment is about ONE concrete anchor: a design decision in the code, a project, a JD requirement or a past experience. Inside a segment, the two panel members each take one turn (a "slot"), one after the other:
@@ -78,7 +101,7 @@ For each non-closing segment, describe weak, acceptable and strong as observable
 ## Field rules (these are checked automatically)
 - Non-closing segments have exactly 2 slots, one A and one B. The closing segment has one slot: speaker B, must_cover [], max_followups 0, rubric {{}}.
 - max_followups is 1 or 2, and must_cover has AT MOST max_followups + 1 items. This is the most common mistake.
-- Every evidence item starts with "resume: ", "jd: " or "code: " (for code, the file path). Required in every segment except closing.
+- Every evidence item starts with "resume: ", "jd: " or "code: ". For code, give the project name and the file path from the brief, for example "code: DeskMate/voice/core.py". Required in every segment except closing.
 - scenario_setup is an empty string unless the segment needs a scenario.
 - branch_hint exists only in the second slot.
 
@@ -127,7 +150,52 @@ Output ONLY a JSON object, no markdown fences, no commentary, matching this shap
   ]
 }}
 """
-USER_PROMPT_TEMPLATE = "The candidate's project is at {path}. Explore it (only read python and json files) and prepare the panel interview plan."
+PLAN_USER_PROMPT_TEMPLATE = """Prepare the panel interview plan.
+{repo_paths}"""
+PLAN_REPO_PATHS_TEMPLATE = "If you must check a detail in the code, the projects are checked out here (read only these folders):\n{paths}"
+
+BRIEF_SYSTEM_PROMPT = """You are a senior engineer reading a candidate's code repository before a job interview. Another step will use your notes to write interview questions, without reading the code itself, so your notes must capture what an interviewer needs: the real design decisions, why they were made, what they cost, and where the weak spots are.
+
+Use the tools to explore the repository. Read only inside the folder you are given.
+How to read:
+- Start with the README and the top-level layout, then the entry points, configuration and the core modules.
+- Read source files in any language. Skip lock files, vendored or generated code, build output, dependency folders (node_modules, .venv, dist), binary and data files.
+- Read enough code to understand real decisions, not just the file list. Prefer reading the important files fully over skimming many.
+
+Rules:
+- Only state what you saw in the files. If something is unclear, say so; never guess.
+- Every file path is relative to the repository root, exactly as it appears in the repository.
+- Describe what the code does and why it seems to do it that way. Do not judge the candidate.
+- Keep the whole brief under about 1500 words.
+
+Output ONLY a JSON object, no markdown fences, no commentary, with this shape:
+{
+  "name": "the project name you were given",
+  "summary": "2 or 3 sentences: what it does, for whom, and what state it is in",
+  "tech_stack": ["languages, frameworks, models, services"],
+  "architecture": "one short paragraph: the main components and how data flows between them",
+  "modules": [{"path": "relative/path", "role": "one line"}],
+  "design_decisions": [
+    {
+      "decision": "one concrete decision visible in the code",
+      "where": ["relative/path"],
+      "alternatives": "what else could have been done, or what this rules out",
+      "trade_off": "what it gains and what it costs"
+    }
+  ],
+  "quality_and_evaluation": "how correctness or quality is checked (tests, evaluation scripts, metrics), or 'none found'",
+  "limitations": [{"issue": "a risk, missing piece or scaling limit", "where": ["relative/path"]}],
+  "numbers_and_config": ["concrete values worth asking about: models, thresholds, sizes, limits"],
+  "interview_hooks": ["topics an interviewer could dig into, phrased as neutral topics"]
+}
+Limits: modules at most 12, design_decisions 3 to 8, limitations at most 6, numbers_and_config at most 10, interview_hooks at most 8."""
+
+BRIEF_USER_PROMPT_TEMPLATE = """Project name: {name}
+Repository URL: {url}
+The repository is checked out at: {path}
+Explore it and write the brief."""
+
+FINAL_ANSWER_NUDGE = "You have used all your tool calls. Using what you have read so far, output the final JSON object now, and nothing else."
 
 ALLOWED_TOOLS=["read_text_file", "list_directory", "directory_tree", "search_files","list_allowed_directories","get_file_info","read_file","read_multiple_files"]
 
