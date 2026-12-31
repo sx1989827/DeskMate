@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-import numpy as np, sounddevice as sd
+import numpy as np
 import uvicorn
 
 from agent.config import B_NAME, A_NAME, PROFILE_PATH, PROJECT_ROOT
@@ -17,16 +17,12 @@ from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
     END_INTERVIEW_DESCRIPTION, WARMUP_DONE_DESCRIPTION, SLOT_DONE_DESCRIPTION
 import janus
 import socketio
-from voice.memory import Memory, MemoryDataChat
 from voice.profile import ProfileStore, Profile
 from voice.part_end import fallback_reason
 from voice.util import util, EventType, Plan, Segment, CallTool, CallToolParameters
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
 from voice.voice_model.model import VoiceModel, VoiceModelItem
-from voice.wakeup import Wakeup
-from audiotsm import wsola
-from audiotsm.io.array import ArrayReader, ArrayWriter
 NOISE_LEVEL = 150
 
 def web_static_files() -> dict | None:
@@ -356,7 +352,7 @@ class Core:
         await self._sio.connect("http://127.0.0.1:5001",retry=True)
         self._run_loop=asyncio.get_running_loop()
         self._stop_conversation_event = asyncio.Event()
-        config = uvicorn.Config(self._io_server, host="0.0.0.0",port=5002)
+        config = uvicorn.Config(self._io_server, host=os.getenv("DESKMATE_HOST", "0.0.0.0"), port=5002)
         serve_task = asyncio.create_task(uvicorn.Server(config).serve())
         conv_task = asyncio.create_task(self._conversation_loop())
         send_task = asyncio.create_task(self._web_sender())

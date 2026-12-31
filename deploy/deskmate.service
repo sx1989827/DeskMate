@@ -1,0 +1,23 @@
+[Unit]
+Description=DeskMate (agent + voice server, serving the web page on 127.0.0.1:5002)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=deskmate
+Group=deskmate
+WorkingDirectory=/opt/deskmate
+Environment=HOME=/var/lib/deskmate
+Environment=DESKMATE_HOST=127.0.0.1
+Environment=PATH=/opt/deskmate/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/deskmate/.venv/bin/python run.py --prod
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=20
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
