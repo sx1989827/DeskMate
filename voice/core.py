@@ -18,7 +18,7 @@ from voice.config import MODEL, OUT_RATE, IN_RATE, IN_BLOCK, VOICE_THRESHOLD, \
 import janus
 import socketio
 from voice.profile import ProfileStore, Profile
-from voice.part_end import fallback_reason
+from voice.part_end import fallback_reason, is_substantive
 from voice.util import util, EventType, Plan, Segment, CallTool, CallToolParameters
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
@@ -85,6 +85,7 @@ class Core:
         self._part_kind = "warmup"          # "warmup" | "slot" | "closing"
         self._part_max_followups: int | None = None
         self._part_turns = 0
+        self._part_answers = 0              # substantive candidate answers in this part
         self._end_requested = False         # this part has already been ended (tool call or fallback)
         # Prepared by _calculate_slot_prompt for the back connection; applied on switch.
         self._next_kind = "slot"
@@ -278,7 +279,10 @@ class Core:
         if not self._out_text.strip() or self._end_requested:
             return
         self._part_turns += 1
-        reason = fallback_reason(self._part_kind, self._out_text, self._part_turns, self._part_max_followups)
+        if is_substantive(self._input_text):
+            self._part_answers += 1
+        reason = fallback_reason(self._part_kind, self._out_text, self._part_turns, self._part_max_followups,
+                                 self._part_answers)
         if reason:
             self._request_end_of_part(reason)
     async def _slot_done(self):
@@ -345,6 +349,7 @@ class Core:
                 self._part_kind = self._next_kind
                 self._part_max_followups = self._next_max_followups
                 self._part_turns = 0
+                self._part_answers = 0
                 self._end_requested = False
                 self._need_switch = False
                 self._switching = False

@@ -8,16 +8,24 @@ import re
 
 WARMUP_CLOSING = "greatletsgetstarted"
 SLOT_CLOSINGS = {"okaythanks", "okthanks", "okaythankyou", "okthankyou"}
-EXTRA_TURNS = 3          # a slot may run max_followups + EXTRA_TURNS interviewer turns
+EXTRA_ANSWERS = 2        # a slot ends after max_followups + EXTRA_ANSWERS substantive candidate answers
+SUBSTANTIVE_WORDS = 15   # a candidate turn counts as an answer only with at least this many words
 WARMUP_MAX_TURNS = 14    # seven steps plus follow-ups and the candidate's questions
+
+
+def is_substantive(candidate_text: str) -> bool:
+    """Clarification requests ("sorry, can you repeat?") and half sentences cut off by an
+    interruption are not answers, so they must not use up a slot's follow-ups."""
+    return len(candidate_text.split()) >= SUBSTANTIVE_WORDS
 
 
 def _letters(text: str) -> str:
     return re.sub(r"[^a-z]", "", text.lower())
 
 
-def fallback_reason(kind: str, text: str, turns: int, max_followups: int | None) -> str | None:
-    """kind: "warmup" | "slot" | "closing"; turns: interviewer turns in this part, this one included."""
+def fallback_reason(kind: str, text: str, turns: int, max_followups: int | None, answers: int = 0) -> str | None:
+    """kind: "warmup" | "slot" | "closing"; turns: interviewer turns in this part, this one included;
+    answers: substantive candidate answers in this part so far."""
     text = text.strip()
     if not text or text.endswith("?"):
         return None
@@ -30,8 +38,8 @@ def fallback_reason(kind: str, text: str, turns: int, max_followups: int | None)
     elif kind == "slot":
         if norm in SLOT_CLOSINGS:
             return "closing line"
-        if max_followups is not None and turns >= max_followups + EXTRA_TURNS:
-            return "turn limit"
+        if max_followups is not None and answers >= max_followups + EXTRA_ANSWERS:
+            return "answer limit"
     elif kind == "closing":
         if "goodbye" in norm or norm.endswith("bye"):
             return "goodbye"
