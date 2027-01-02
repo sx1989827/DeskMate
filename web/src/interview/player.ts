@@ -41,6 +41,25 @@ export class PcmPlayer {
         this.ambienceGain = undefined;
     }
 
+    /** Resume after the browser suspended playback (iPhone screen lock). Call from a tap. */
+    async resume(): Promise<void> {
+        if (this.ctx && this.ctx.state !== 'running') await this.ctx.resume().catch(() => {});
+        this.nextTime = 0;
+    }
+
+    /** iOS: once the microphone is open, a suspend/resume cycle has been reported to bring playback
+     *  volume back up. Harmless elsewhere; it does not help when the sound goes to the earpiece. */
+    async kick(): Promise<void> {
+        const ctx = this.ctx;
+        if (!ctx) return;
+        try {
+            await ctx.suspend();
+            await ctx.resume();
+        } catch {
+            // ignore
+        }
+    }
+
     /** 必须在用户点击的回调里调用（浏览器自动播放策略） */
     init(): void {
         this.ctx = new AudioContext({sampleRate: this.sampleRate});

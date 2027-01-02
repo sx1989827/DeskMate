@@ -19,6 +19,7 @@ import janus
 import socketio
 from voice.profile import ProfileStore, Profile
 from voice.part_end import fallback_reason, is_substantive
+from voice.auth import AuthMiddleware
 from voice.util import util, EventType, Plan, Segment, CallTool, CallToolParameters
 from voice.vad import Vad
 from voice.voice_model.gemini_voice_model import GeminiVoiceModel
@@ -63,7 +64,7 @@ class Core:
         self._noise = (np.random.default_rng().standard_normal(OUT_RATE * 10) * NOISE_LEVEL).astype(np.float32)
         self._noise_pos = 0
         self._sio_server = socketio.AsyncServer(async_mode="asgi",cors_allowed_origins="*")
-        self._io_server = socketio.ASGIApp(self._sio_server, static_files=web_static_files())
+        self._io_server = AuthMiddleware.from_env(socketio.ASGIApp(self._sio_server, static_files=web_static_files()))
         self._sio_server.on("start_interview",self._on_start_interview)
         self._sio_server.on("audio_in", self._on_audio_in)
         self._sio_server.on("playback_done", self._on_playback_done)

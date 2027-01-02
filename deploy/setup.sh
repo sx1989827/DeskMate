@@ -2,15 +2,15 @@
 # Install or update DeskMate on a fresh Linux server (Ubuntu/Debian or Amazon Linux 2023), behind Caddy
 # with automatic HTTPS and a login prompt. Run it again at any time to update to the latest code.
 #
-#   sudo DESKMATE_DOMAIN=deskmate.example.com DESKMATE_PASSWORD='choose-one' bash deploy/setup.sh
+#   sudo DESKMATE_DOMAIN=deskmate.example.com bash deploy/setup.sh
 #
-# Optional: DESKMATE_USER (login name, default "deskmate"), DESKMATE_BRANCH (default "main"),
-#           DESKMATE_REPO (default the GitHub repo below).
-# Secrets are not handled here: put GEMINI_API_KEY and the AGENT_* settings in /opt/deskmate/.env.
+# Optional: DESKMATE_BRANCH (default "main"), DESKMATE_REPO (default the GitHub repo below).
+# Secrets are not handled here: GEMINI_API_KEY, the AGENT_* settings and DESKMATE_PASSWORD (the site's
+# login) go in /opt/deskmate/.env, or in the SSM parameter /deskmate/env (see deploy/fetch-env.sh).
+# Until DESKMATE_PASSWORD is set the site answers 503 rather than running without a login.
 set -euo pipefail
 
 DOMAIN="${DESKMATE_DOMAIN:?set DESKMATE_DOMAIN, e.g. deskmate.example.com}"
-LOGIN_USER="${DESKMATE_USER:-deskmate}"
 BRANCH="${DESKMATE_BRANCH:-main}"
 REPO="${DESKMATE_REPO:-https://github.com/sx1989827/DeskMate.git}"
 APP_DIR=/opt/deskmate
@@ -102,13 +102,7 @@ if ! systemctl cat caddy >/dev/null 2>&1; then
 fi
 mkdir -p /etc/caddy
 SITE=/etc/caddy/deskmate.caddy
-if [ -n "${DESKMATE_PASSWORD:-}" ]; then
-  HASH="$(caddy hash-password --plaintext "$DESKMATE_PASSWORD")"
-  sed -e "s|__DOMAIN__|$DOMAIN|g" -e "s|__USER__|$LOGIN_USER|g" -e "s|__HASH__|$HASH|g" \
-    "$APP_DIR/deploy/Caddyfile" > "$SITE"
-elif [ ! -f "$SITE" ]; then
-  echo "DESKMATE_PASSWORD is required the first time (it protects the site with a login)"; exit 1
-fi
+sed -e "s|__DOMAIN__|$DOMAIN|g" "$APP_DIR/deploy/Caddyfile" > "$SITE"
 chmod 640 "$SITE" && chown root:caddy "$SITE"
 MAIN=/etc/caddy/Caddyfile
 BACKUP=""
@@ -128,7 +122,7 @@ systemctl daemon-reload
 systemctl enable -q caddy deskmate
 if systemctl is-active -q caddy; then systemctl reload caddy; else systemctl start caddy; fi
 if [ -n "${ENV_CREATED:-}" ]; then
-  log "Fill in $APP_DIR/.env (GEMINI_API_KEY, AGENT_*), then: sudo systemctl restart deskmate"
+  log "Fill in $APP_DIR/.env (GEMINI_API_KEY, AGENT_*, DESKMATE_PASSWORD), then: sudo systemctl restart deskmate"
 else
   systemctl restart deskmate
   log "Done. https://$DOMAIN  (logs: journalctl -u deskmate -f)"

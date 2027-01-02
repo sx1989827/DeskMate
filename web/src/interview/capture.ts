@@ -3,6 +3,8 @@ import processorUrl from './processor.ts?worker&url';
 export class MicCapture {
   /** 每产出一帧（ArrayBuffer，内容是 Int16 小端，640 字节）就调用一次 */
   onFrame: (pcm: ArrayBuffer) => void = () => {};
+  /** The browser stopped the microphone by itself (iPhone screen locked, app switched, device removed). */
+  onInterrupted: () => void = () => {};
 
   private ctx?: AudioContext;
   private stream?: MediaStream;
@@ -27,11 +29,25 @@ export class MicCapture {
     source.connect(node).connect(mute).connect(this.ctx.destination);
 
     await this.ctx.resume();
+
+    const ctx = this.ctx;
+    this.stream.getAudioTracks().forEach((t) => (t.onended = () => this.onInterrupted()));
+    ctx.onstatechange = () => {
+      // iOS moves the context to "interrupted"/"suspended" when the screen locks
+      if (this.ctx === ctx && ctx.state !== 'running') this.onInterrupted();
+    };
+  }
+
+  /** True while the microphone is really delivering audio. */
+  isAlive(): boolean {
+    const track = this.stream?.getAudioTracks()[0];
+    return !!track && track.readyState === 'live' && !track.muted && this.ctx?.state === 'running';
   }
 
   async stop(): Promise<void> {
-    this.stream?.getTracks().forEach((t) => t.stop()); // 浏览器标签上的麦克风图标会消失
-    await this.ctx?.close();
+    this.stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); // 浏览器标签上的麦克风图标会消失
+    if (this.ctx) this.ctx.onstatechange = null;
+    await this.ctx?.close().catch(() => {});
     this.stream = undefined;
     this.ctx = undefined;
   }
