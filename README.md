@@ -145,20 +145,20 @@ When the interview ends, the evaluation appears on the page and is saved to `age
 
 ### Deploying to a server
 
-`deploy/setup.sh` installs DeskMate on a fresh Ubuntu/Debian or Amazon Linux 2023 machine: Node 22, uv with Python 3.13, CPU-only torch, the built page, a `deskmate` systemd service running `run.py --prod`, and Caddy in front of it with automatic HTTPS and a login prompt (basic auth), so strangers cannot spend your API credits.
+`deploy/setup.sh` installs DeskMate on a fresh Ubuntu/Debian or Amazon Linux 2023 machine: Node 22, uv with Python 3.13, CPU-only torch, the built page, a `deskmate` systemd service running `run.py --prod`, and Caddy in front of it with automatic HTTPS. The site has its own login page (`DESKMATE_PASSWORD`, a signed cookie for 30 days), so strangers cannot spend your API credits; it works in in-app browsers, which cannot show HTTP basic-auth prompts.
 
 1. Point a DNS **A record** for your domain at the server. On Cloudflare, use "DNS only" (grey cloud).
 2. Open ports **80 and 443** to the internet (80 is needed for the certificate). Ports 5001 and 5002 stay closed; the app listens on 127.0.0.1 only.
 3. On the server:
    ```bash
    git clone https://github.com/sx1989827/DeskMate.git && cd DeskMate
-   sudo DESKMATE_DOMAIN=deskmate.example.com DESKMATE_PASSWORD='choose-one' bash deploy/setup.sh
+   sudo DESKMATE_DOMAIN=deskmate.example.com bash deploy/setup.sh
    ```
 4. Keys, either way:
-   - **SSM Parameter Store (recommended on EC2):** create a SecureString parameter `/deskmate/env` whose value is the whole `.env` (template in `deploy/env.example`), and allow the instance role `ssm:GetParameter` on `parameter/deskmate/*`. The service loads it into `/opt/deskmate/.env` before every start, so changing a key is: edit the parameter, then `sudo systemctl restart deskmate`.
+   - **SSM Parameter Store (recommended on EC2):** create a SecureString parameter `/deskmate/env` whose value is the whole `.env` (template in `deploy/env.example`, including `DESKMATE_PASSWORD`), and allow the instance role `ssm:GetParameter` on `parameter/deskmate/*`. The service loads it into `/opt/deskmate/.env` before every start, so changing a key is: edit the parameter, then `sudo systemctl restart deskmate`.
    - **By hand:** edit `/opt/deskmate/.env`, then `sudo systemctl restart deskmate`.
 
-Run the same command again to update to the latest `main`. Logs: `journalctl -u deskmate -f` and `journalctl -u caddy -f`. The server needs about 3 GB of memory; on smaller machines the script adds a swap file. The local wake-word engine is not installed on servers (it needs a sound card library); the page's Start button replaces it.
+Run the same command again to update to the latest `main`. Logs: `journalctl -u deskmate -f` and `journalctl -u caddy -f`. The server needs about 3 GB of memory; on smaller machines the script adds a swap file. On iPhones, wear headphones: with the microphone on, iOS plays the interviewers through the earpiece. The page keeps the screen on during an interview and offers **Continue interview** if the phone locked anyway. The local wake-word engine is not installed on servers (it needs a sound card library); the page's Start button replaces it.
 
 ### Resume, JD and projects
 
