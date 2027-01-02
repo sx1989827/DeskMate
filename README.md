@@ -155,7 +155,7 @@ When the interview ends, the evaluation appears on the page and is saved to `age
    sudo DESKMATE_DOMAIN=deskmate.example.com bash deploy/setup.sh
    ```
 4. Keys, either way:
-   - **SSM Parameter Store (recommended on EC2):** create a SecureString parameter `/deskmate/env` whose value is the whole `.env` (template in `deploy/env.example`, including `DESKMATE_PASSWORD`), and allow the instance role `ssm:GetParameter` on `parameter/deskmate/*`. The service loads it into `/opt/deskmate/.env` before every start, so changing a key is: edit the parameter, then `sudo systemctl restart deskmate`.
+   - **SSM Parameter Store (recommended on EC2):** create a SecureString parameter `/deskmate/env` whose value is the whole `.env` (template in `deploy/env.example`); the site's login password can be in it as `DESKMATE_PASSWORD` or in its own SecureString `/deskmate/password`, and allow the instance role `ssm:GetParameter` on `parameter/deskmate/*`. The service loads it into `/opt/deskmate/.env` before every start, so changing a key is: edit the parameter, then `sudo systemctl restart deskmate`.
    - **By hand:** edit `/opt/deskmate/.env`, then `sudo systemctl restart deskmate`.
 
 Run the same command again to update to the latest `main`. Logs: `journalctl -u deskmate -f` and `journalctl -u caddy -f`. The server needs about 3 GB of memory; on smaller machines the script adds a swap file. On iPhones, wear headphones: with the microphone on, iOS plays the interviewers through the earpiece. The page keeps the screen on during an interview and offers **Continue interview** if the phone locked anyway. The local wake-word engine is not installed on servers (it needs a sound card library); the page's Start button replaces it.
